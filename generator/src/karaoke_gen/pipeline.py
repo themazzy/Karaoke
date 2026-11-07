@@ -212,7 +212,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
             try:
                 p.step("align", f"WhisperX ({lang})")
                 timed = align.align_whisperx(str(vocals_wav), choice.lines, lang, _device(opt),
-                                             int(duration_s * 1000))
+                                             int(duration_s * 1000), curve=curve)
                 method = "whisperx"
             except ImportError:
                 if opt.aligner == "whisperx":

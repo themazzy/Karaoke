@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import time
+
+log = logging.getLogger("karaoke_gen")
 
 STEPS = ["download", "metadata", "decode", "separate", "pitch", "lyrics", "align", "chart",
          "encode"]
@@ -18,6 +21,9 @@ class Progress:
 
     def _emit(self, payload: dict) -> None:
         payload["elapsed_s"] = round(time.monotonic() - self._t0, 2)
+        level = {"error": logging.ERROR, "warning": logging.WARNING}.get(payload["event"],
+                                                                           logging.INFO)
+        log.log(level, "%s", json.dumps(payload, ensure_ascii=False))
         if self.json_mode:
             self.stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
         else:
@@ -40,5 +46,5 @@ class Progress:
     def done(self, song_dir: str, **extra) -> None:
         self._emit({"event": "done", "song_dir": song_dir, "message": song_dir, **extra})
 
-    def error(self, message: str) -> None:
-        self._emit({"event": "error", "message": message})
+    def error(self, message: str, **extra) -> None:
+        self._emit({"event": "error", "message": message, **extra})

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
 import numpy as np
+
+log = logging.getLogger("karaoke_gen")
 
 
 class MissingTool(RuntimeError):
@@ -22,8 +26,10 @@ def require(tool: str) -> str:
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
+    log.debug("run: %s", shlex.join(args))
     proc = subprocess.run(args, capture_output=True, text=True)
     if proc.returncode != 0:
+        log.error("exit %s, stderr:\n%s", proc.returncode, proc.stderr.strip()[-4000:])
         tail = "\n".join(proc.stderr.strip().splitlines()[-8:])
         raise RuntimeError(f"{Path(args[0]).name} failed:\n{tail}")
     return proc

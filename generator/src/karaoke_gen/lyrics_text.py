@@ -103,7 +103,10 @@ def parse_subtitles(text: str) -> list[LyricLine]:
             if not body:
                 break
             # Rolling auto-captions repeat rows already shown; keep only new rows.
-            recent = {x.text for x in lines[-len(body):]} if lines else set()
+            # Only cues that touch in time count as rolling, so a chorus sung
+            # again later is kept.
+            recent = {x.text for x in lines[-len(body):]
+                      if x.end_ms is not None and start - x.end_ms <= 100}
             new_rows = [b for b in body if b not in recent]
             if not new_rows:
                 lines[-1].end_ms = max(lines[-1].end_ms or end, end)

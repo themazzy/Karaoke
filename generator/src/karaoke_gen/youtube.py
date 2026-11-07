@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("karaoke_gen")
 
 
 @dataclass
@@ -47,7 +51,11 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
         "-o", str(workdir / "source.%(ext)s"),
         url,
     ]
+    log.debug("run: %s", shlex.join(cmd))
     proc = subprocess.run(cmd, capture_output=True, text=True)
+    log.debug("yt-dlp stdout:\n%s", proc.stdout.strip()[-4000:])
+    if proc.stderr.strip():
+        log.debug("yt-dlp stderr:\n%s", proc.stderr.strip()[-4000:])
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-6:])
         raise RuntimeError(f"yt-dlp failed (try `yt-dlp -U`):\n{tail}")
@@ -59,6 +67,8 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
         lang = p.name.split(".")[1]
         subs.setdefault(lang.split("-")[0], p)
     manual = {k.split("-")[0] for k in (info.get("subtitles") or {})}
+    log.info("downloaded %s (%s), subtitles %s, manual %s", media.name,
+             info.get("format"), sorted(subs), sorted(manual))
     return Download(media=media, info=info, subtitles=subs, manual_subtitle_langs=manual)
 
 

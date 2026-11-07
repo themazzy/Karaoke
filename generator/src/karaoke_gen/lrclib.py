@@ -7,6 +7,7 @@ User-Agent and to honour Retry-After on HTTP 429.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.error
 import urllib.parse
@@ -14,6 +15,8 @@ import urllib.request
 from dataclasses import dataclass
 
 from . import __version__
+
+log = logging.getLogger("karaoke_gen")
 
 BASE_URL = "https://lrclib.net"
 USER_AGENT = f"karaoke-gen/{__version__} (https://github.com/themazzy/karaoke)"
@@ -47,11 +50,13 @@ def _parse(item: dict) -> LrclibResult:
 def _request(path: str, params: dict, timeout: float = 15, retries: int = 2):
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
     req = urllib.request.Request(f"{BASE_URL}{path}?{query}", headers={"User-Agent": USER_AGENT})
+    log.debug("LRCLIB GET %s?%s", path, query)
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            log.debug("LRCLIB HTTP %s for %s", e.code, path)
             if e.code == 404:
                 return None
             if e.code == 429 and attempt < retries:
@@ -99,4 +104,7 @@ def find(track: str, artist: str, album: str | None = None,
     if hit and (hit.synced or hit.plain) and not hit.instrumental:
         return hit
     results = search(track=track, artist=artist) or search(query=f"{artist} {track}")
-    return best_match(results, duration_s)
+    best = best_match(results, duration_s)
+    log.info("LRCLIB: %d search results, picked %s", len(results),
+             f"{best.id} ({best.artist} - {best.track}, {best.duration_s}s)" if best else None)
+    return best

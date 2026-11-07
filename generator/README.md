@@ -47,9 +47,24 @@ redo a step. Lyrics are tried in this order: `--lyrics` file, a `.lrc`/`.txt` ne
 song, lyrics in the file's tags, [LRCLIB](https://lrclib.net), YouTube creator subtitles,
 YouTube auto captions, and finally a Whisper transcription.
 
+## When something fails
+
+1. Run `karaoke-gen doctor`. It checks Python packages, PyTorch and CUDA, your GPU and driver,
+   FFmpeg and its encoders, yt-dlp, and whether LRCLIB and YouTube are reachable, and lists
+   problems in plain words.
+2. Every import writes a detailed log to `Songs/.logs/import-<date>-<time>.log`: the setup
+   report, every step with timings, each FFmpeg and yt-dlp command with its error output, what
+   LRCLIB returned, messages from the ML libraries, and the full traceback. A failed import
+   prints the log's path. A successful one also keeps a copy in `<song>/.cache/import.log`.
+3. Paste both, the `doctor` output and the log file, into the chat or an issue.
+
+`--verbose` prints the same log to the console while importing; `--debug` also re-raises the
+error with a Python traceback. The last 30 logs are kept.
+
 ## Other commands
 
 ```
+karaoke-gen doctor                                     # setup check, paste when asking for help
 karaoke-gen lyrics "Kabát" "Pohoda" --duration 215    # print LRCLIB lyrics
 karaoke-gen export-ultrastar "Songs/Kabát - Pohoda"     # song.json -> song.txt
 karaoke-gen convert-ultrastar path/to/song.txt          # UltraStar -> song.json

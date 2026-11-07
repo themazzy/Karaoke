@@ -17,10 +17,18 @@ is also needed by yt-dlp.
 ```
 cd generator
 uv venv
-# PyTorch with CUDA first (pick the index for your CUDA version at pytorch.org)
-uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 uv pip install -e ".[ml,youtube]"
+# Then put the CUDA build of PyTorch over the CPU build that whisperx pulls in. Keep the
+# versions whisperx chose (see `uv pip list`), e.g. torch==2.8.0 torchaudio==2.8.0.
+uv pip install --reinstall torch==<version> torchaudio==<version> --index-url https://download.pytorch.org/whl/cu128
+# audio-separator[gpu] needs onnxruntime-gpu alone; the plain package hides the GPU.
+uv pip uninstall onnxruntime
+uv pip install --reinstall onnxruntime-gpu
+uv run karaoke-gen doctor   # should end with "problems: none found"
 ```
+
+Reinstalling the `ml` extra later swaps PyTorch back to the CPU build; `doctor` flags this and
+prints the fix.
 
 Without a GPU it still works, just slower: separation uses an ONNX model and alignment runs
 on the CPU. `pip install -e ".[lite]"` adds pYIN pitch detection when PyTorch is not installed.

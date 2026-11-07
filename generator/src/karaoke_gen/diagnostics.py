@@ -130,8 +130,18 @@ def problems(report: dict) -> list[str]:
     if pk["torch"] == "missing":
         out.append("PyTorch missing: install it with CUDA before the ml extra (see README).")
     elif not gpu.get("cuda_available"):
-        out.append("CUDA not available to PyTorch: imports will run on the CPU (slow). "
-                   "Check that the CUDA build of torch is installed.")
+        if tools.get("nvidia-smi") and "+cu" not in pk["torch"]:
+            out.append(f"PyTorch {pk['torch']} is the CPU-only build although an NVIDIA GPU is "
+                       "present (installing whisperx can swap it). Fix: uv pip install --reinstall "
+                       "torch torchaudio --index-url https://download.pytorch.org/whl/cu128")
+        else:
+            out.append("CUDA not available to PyTorch: imports will run on the CPU (slow). "
+                       "Check that the CUDA build of torch is installed.")
+    if pk.get("onnxruntime", "missing") != "missing" and \
+            pk.get("onnxruntime-gpu", "missing") != "missing":
+        out.append("Both onnxruntime and onnxruntime-gpu are installed; separation may silently "
+                   "run on the CPU. Fix: uv pip uninstall onnxruntime && "
+                   "uv pip install --reinstall onnxruntime-gpu")
     if pk["torchcrepe"] == "missing" and pk["librosa"] == "missing":
         out.append("No pitch detector: install the ml extra (torchcrepe) or lite (librosa).")
     if pk["whisperx"] == "missing":

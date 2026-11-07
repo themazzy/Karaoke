@@ -316,3 +316,21 @@ def test_creator_subtitles_win_over_auto_captions(tmp_path):
     assert subs["cs"].name == "source.cs-CZ.vtt"
     subs, manual = _pick_subtitles(tmp_path, set())
     assert subs["en"].name == "source.en.vtt" and manual == set()
+
+
+def test_cached_pitch_is_redone_for_another_detector(tmp_path, stub_ml, monkeypatch, capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y", "--aligner", "voicing"]
+    assert cli.main(["import", str(src), "--pitch", "pyin", *args]) == 0
+    good = pitch.extract
+    calls = []
+    monkeypatch.setattr(pitch, "extract", lambda *a, **k: calls.append(a[2]) or good())
+    capsys.readouterr()
+    assert cli.main(["import", str(src), "--pitch", "pyin", *args]) == 0
+    assert calls == []
+    assert cli.main(["import", str(src), "--pitch", "crepe", *args]) == 0
+    assert calls == ["crepe"]

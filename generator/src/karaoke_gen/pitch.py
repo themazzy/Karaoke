@@ -14,6 +14,20 @@ HOP_MS = 10.0
 FMIN, FMAX = 65.0, 1100.0  # C2 to about C#6, covers bass to soprano
 
 
+def resolve_method(method: str = "auto") -> str:
+    """The detector that `extract` will actually use: "crepe" or "pyin"."""
+    if method == "pyin":
+        return "pyin"
+    if method == "crepe":
+        return "crepe"
+    try:
+        import importlib.util
+
+        return "crepe" if importlib.util.find_spec("torchcrepe") else "pyin"
+    except (ImportError, ValueError):
+        return "pyin"
+
+
 def extract(vocals: Path, device: str | None = None, method: str = "auto") -> PitchCurve:
     audio = load_mono(vocals, SAMPLE_RATE)
     if method in ("auto", "crepe"):

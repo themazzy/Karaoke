@@ -82,3 +82,13 @@ def test_youtube_title_parsing():
     assert guess_artist_title({"title": "Kabát - Pohoda (Official Video)"}) == ("Kabát", "Pohoda")
     assert guess_artist_title({"artist": "A, B", "track": "Song"}) == ("A", "Song")
     assert guess_artist_title({"title": "Song [HD]", "channel": "Band VEVO"}) == ("Band", "Song")
+
+
+def test_ultrastar_export_applies_offset(tmp_path):
+    song = sample_song()
+    song.audio["offset_ms"] = 500
+    ultrastar.export(song, tmp_path / "song.txt")
+    back = ultrastar.load(tmp_path / "song.txt")
+    a, b = song.tracks[0].notes(), back.tracks[0].notes()
+    assert all(abs((x.t + 500) - y.t) <= 13 and abs(x.d - y.d) <= 26
+               for x, y in zip(a, b, strict=True))

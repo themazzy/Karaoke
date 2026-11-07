@@ -1,0 +1,48 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Songs and generated media (never commit copyrighted material)
+Songs/
+*.mp3
+*.flac
+*.wav
+*.ogg
+*.ogv
+*.m4a
+*.webm
+*.mp4
+*.mkv
+
+# Python (generator/)
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Godot (game/)
+.godot/
+*.import
+export_presets.cfg
+game/bin/
+
+# Android (android/)
+.gradle/
+local.properties
+android/**/build/
+*.apk
+*.aab
+captures/
+
+# C++ (core/)
+core/build/
+*.o
+*.so
+*.dll
+*.dylib

@@ -208,3 +208,33 @@ def test_cached_alignment_is_redone_for_another_aligner(tmp_path, stub_ml, monke
     capsys.readouterr()
     assert cli.main(["import", str(src), "--aligner", "whisperx", *args]) == 0
     assert calls == [1]
+
+
+def test_failed_forced_rerun_does_not_leave_stale_downstream(tmp_path, stub_ml, monkeypatch,
+                                                             capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y", "--aligner", "voicing"]
+    assert cli.main(["import", str(src), *args]) == 0
+    song = tmp_path / "S" / "X - Y"
+    assert (song / ".cache" / "vocals_pitch.f32").exists()
+
+    good = pitch.extract
+
+    def boom(*a, **k):
+        raise RuntimeError("pitch failed")
+
+    monkeypatch.setattr(pitch, "extract", boom)
+    assert cli.main(["import", str(src), "--force", "separate", *args]) != 0
+    for name in (".cache/vocals_pitch.f32", ".cache/alignment.json", "vocals.ogg"):
+        assert not (song / name).exists(), name
+    assert (song / ".cache" / "original.wav").exists()
+
+    calls = []
+    monkeypatch.setattr(pitch, "extract", lambda *a, **k: calls.append(1) or good())
+    capsys.readouterr()
+    assert cli.main(["import", str(src), *args]) == 0
+    assert calls == [1]

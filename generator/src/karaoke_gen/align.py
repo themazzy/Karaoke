@@ -10,6 +10,7 @@ Two strategies:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -18,6 +19,8 @@ import numpy as np
 from .lyrics_text import LyricLine
 from .notes import PitchCurve, TimedLine, TimedSyllable
 from .syllables import count_vowel_weight, split_line
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -78,8 +81,13 @@ def _spread_untimed(split, voiced, hop) -> dict[int, list[TimedSyllable]]:
     """Map cumulative syllable weight onto cumulative voiced time. Returns the
     syllables per line index; lines without syllables are absent."""
     flat = [(li, s) for li, words in enumerate(split) for w in words for s in w]
-    if not flat or not voiced.any():
+    if not flat or not len(voiced):
         return {}
+    if not voiced.any():
+        # No pitched frames at all (rap, or a poor vocal stem): spread the
+        # lyrics over the whole song; the notes become unscored freestyle.
+        log.warning("no voiced frames found; spreading lyrics evenly over the song")
+        voiced = np.ones_like(voiced, dtype=bool)
     weights = np.array([count_vowel_weight(s) for _, s in flat])
     cum_w = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
     voiced_idx = np.where(voiced)[0]

@@ -304,3 +304,15 @@ def test_subtitle_failure_does_not_stop_youtube_download(tmp_path, monkeypatch):
     sub_cmd = calls[1]
     langs = sub_cmd[sub_cmd.index("--sub-langs") + 1].split(",")
     assert "cs" in langs and "cs.*" not in langs
+
+
+def test_creator_subtitles_win_over_auto_captions(tmp_path):
+    from karaoke_gen.youtube import _pick_subtitles
+
+    for code in ("en", "en-orig", "cs-orig", "cs-CZ"):
+        (tmp_path / f"source.{code}.vtt").write_text("WEBVTT", encoding="utf-8")
+    subs, manual = _pick_subtitles(tmp_path, {"en"})
+    assert subs["en"].name == "source.en.vtt" and manual == {"en"}
+    assert subs["cs"].name == "source.cs-CZ.vtt"
+    subs, manual = _pick_subtitles(tmp_path, set())
+    assert subs["en"].name == "source.en.vtt" and manual == set()

@@ -99,14 +99,26 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
     if sub.returncode != 0:
         last = (sub.stderr.strip().splitlines() or ["unknown error"])[-1]
         log.warning("subtitles not downloaded, continuing without them: %s", last)
-    subs: dict[str, Path] = {}
-    for p in sorted(workdir.glob("source.*.vtt")):
-        lang = p.name.split(".")[1]
-        subs.setdefault(lang.split("-")[0], p)
-    manual = {k.split("-")[0] for k in (info.get("subtitles") or {})}
+    subs, manual = _pick_subtitles(workdir, set(info.get("subtitles") or {}))
     log.info("downloaded %s (%s), subtitles %s, manual %s", media.name,
              info.get("format"), sorted(subs), sorted(manual))
     return Download(media=media, info=info, subtitles=subs, manual_subtitle_langs=manual)
+
+
+def _pick_subtitles(workdir: Path, creator: set[str]) -> tuple[dict[str, Path], set[str]]:
+    """One track per base language. Creator-uploaded tracks win over automatic
+    captions; among the rest an exact code beats a regional one beats `-orig`.
+    Returns (base language -> file, base languages whose pick is creator-made)."""
+    best: dict[str, tuple[tuple[int, int, str], Path, bool]] = {}
+    for p in workdir.glob("source.*.vtt"):
+        code = p.name[len("source."):-len(".vtt")]
+        base = code.split("-")[0]
+        is_creator = code in creator
+        rank = (0 if is_creator else 1, 2 if code.endswith("-orig") else (0 if code == base else 1),
+                code)
+        if base not in best or rank < best[base][0]:
+            best[base] = (rank, p, is_creator)
+    return ({b: v[1] for b, v in best.items()}, {b for b, v in best.items() if v[2]})
 
 
 _NOISE = re.compile(

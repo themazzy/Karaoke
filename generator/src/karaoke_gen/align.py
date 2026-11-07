@@ -70,10 +70,16 @@ def align_by_voicing(
             end = min(end, total_ms) if total_ms else end
             result.append(_spread(words, voiced, hop, start, max(end, start + 200)))
         return [r for r in result if r.syllables]
-    # Untimed: map cumulative syllable weight onto cumulative voiced time.
+    by_line = _spread_untimed(split, voiced, hop)
+    return [TimedLine(by_line[k]) for k in sorted(by_line)]
+
+
+def _spread_untimed(split, voiced, hop) -> dict[int, list[TimedSyllable]]:
+    """Map cumulative syllable weight onto cumulative voiced time. Returns the
+    syllables per line index; lines without syllables are absent."""
     flat = [(li, s) for li, words in enumerate(split) for w in words for s in w]
     if not flat or not voiced.any():
-        return []
+        return {}
     weights = np.array([count_vowel_weight(s) for _, s in flat])
     cum_w = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
     voiced_idx = np.where(voiced)[0]
@@ -83,7 +89,44 @@ def align_by_voicing(
     for k, (li, s) in enumerate(flat):
         t0, t1 = int(frames[k] * hop), int(frames[k + 1] * hop)
         by_line.setdefault(li, []).append(TimedSyllable(s, t0, max(t1, t0 + int(hop))))
-    return [TimedLine(by_line[k]) for k in sorted(by_line)]
+    return by_line
+
+
+def _guess_windows(
+    lines: Sequence[LyricLine], curve: PitchCurve | None, lang: str, dur_s: float,
+    pad_s: float = 1.5,
+) -> list[tuple[float, float]]:
+    """Search windows (seconds) for lines without LRC times.
+
+    With a pitch curve, the lyrics are first spread over the voiced frames, so
+    an instrumental intro or a long break does not shift every line; each window
+    is that guess padded on both sides. Without a curve, the song is split
+    evenly.
+    """
+    n = len(lines)
+    even = [(dur_s * i / n, dur_s * (i + 1) / n) for i in range(n)]
+    if curve is None:
+        return even
+    split = [split_line(line.text, lang) for line in lines]
+    voiced = _voiced_mask(curve)
+    hop = curve.hop_ms
+    by_line = _spread_untimed(split, voiced, hop)
+    if not by_line:
+        return even
+    out = []
+    for i in range(n):
+        sylls = by_line.get(i)
+        if sylls:
+            # A line's last syllable ends where the next one starts, which can be
+            # after a long break; end it with its own voiced run instead.
+            f = int(sylls[-1].start_ms // hop)
+            while f < len(voiced) and voiced[f]:
+                f += 1
+            a, b = sylls[0].start_ms / 1000, max(f * hop, sylls[-1].start_ms + hop) / 1000
+            out.append((max(0.0, a - pad_s), min(dur_s, b + pad_s)))
+        else:
+            out.append(even[i])
+    return out
 
 
 def _spread(words, voiced, hop, start_ms, end_ms) -> TimedLine:
@@ -115,17 +158,20 @@ def align_whisperx(
     lang: str,
     device: str = "cuda",
     duration_ms: int | None = None,
+    curve: PitchCurve | None = None,
 ) -> list[TimedLine]:
     """Forced alignment of known lyrics with WhisperX's wav2vec2 models.
 
     Each lyric line becomes one segment. With LRC times the segment is the
-    line's window, which keeps errors from spreading; without them the whole
-    song is one segment per line spread evenly as a starting guess.
+    line's window, which keeps errors from spreading; without them each line
+    is searched in a padded window around where the voicing-based spread puts
+    it (or an even split of the song when no pitch curve is given).
     """
     import whisperx  # heavy import, ml extra
 
     audio = whisperx.load_audio(vocals_wav)
     dur = duration_ms / 1000 if duration_ms else len(audio) / 16000
+    guesses = None
     segments = []
     for i, line in enumerate(lines):
         if line.start_ms is not None:
@@ -139,7 +185,9 @@ def align_whisperx(
                 bounds.append(lines[i + 1].start_ms / 1000)  # type: ignore[operator]
             end = min(dur, min(bounds) if bounds else start + 8)
         else:
-            start, end = dur * i / len(lines), dur * (i + 1) / len(lines)
+            if guesses is None:
+                guesses = _guess_windows(lines, curve, lang, dur)
+            start, end = guesses[i]
         segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})
 
     model, metadata = whisperx.load_align_model(language_code=lang, device=device)

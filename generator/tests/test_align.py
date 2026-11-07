@@ -77,3 +77,27 @@ def test_whisperx_sentence_split_keeps_words_on_their_line(monkeypatch):
     timed = align.align_whisperx("v.wav", lines, "en", "cpu", 10000)
     assert timed[0].syllables[-1].end_ms == 3000
     assert timed[1].syllables[0].start_ms == 5000
+
+
+def test_whisperx_untimed_windows_follow_the_vocals(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    from karaoke_gen import align
+
+    seen = []
+    fake = types.SimpleNamespace(
+        load_audio=lambda path: np.zeros(16000 * 60, dtype=np.float32),
+        load_align_model=lambda language_code, device: (None, None),
+        align=lambda segs, *a, **k: seen.extend(segs) or {"segments": []},
+    )
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    # Two phrases sung at 10-12 s and 20-22 s in a 60 s song.
+    curve = make_curve([(10000, 12000, 60), (20000, 22000, 62)], 60000)
+    lines = [LyricLine("la la"), LyricLine("da da")]
+    align.align_whisperx("v.wav", lines, "en", "cpu", 60000, curve=curve)
+    (s0, e0), (s1, e1) = [(s["start"], s["end"]) for s in seen]
+    assert s0 <= 10.0 and e0 >= 12.0 and e0 < 20.0
+    assert s1 <= 20.0 and e1 >= 22.0 and s1 > 12.0

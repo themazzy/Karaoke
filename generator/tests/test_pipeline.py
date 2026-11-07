@@ -104,3 +104,22 @@ def test_missing_ml_dependency_reports_install_hint(tmp_path, monkeypatch, capsy
     code = cli.main(["import", str(src), "--out", str(tmp_path / "S"), "--offline", "--json"])
     last = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert code == 2 and last["event"] == "error" and "karaoke-gen[ml]" in last["message"]
+
+
+def test_different_recording_same_name_is_not_reused(tmp_path, stub_ml, capsys):
+    out = tmp_path / "Songs"
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    for path, freq in ((a, 262), (b, 330)):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency={freq}:duration=8", str(path)], check=True)
+    args = ["--out", str(out), "--offline", "--aligner", "voicing", "--json",
+            "--lyrics", str(lrc), "--artist", "X", "--title", "Y"]
+    cli.main(["import", str(a), *args])
+    capsys.readouterr()
+    cli.main(["import", str(b), *args])
+    events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    cached = {e["step"] for e in events if e["event"] == "step" and e["cached"]}
+    assert not {"decode", "separate", "pitch", "align"} & cached
+    assert any("source differs" in e["message"] for e in events if e["event"] == "warning")

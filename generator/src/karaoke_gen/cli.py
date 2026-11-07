@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, lrclib, ultrastar
+from . import __version__, diagnostics, lrclib, ultrastar
 from .chart import SongMap
 from .progress import Progress
 
+log = logging.getLogger("karaoke_gen")
 
-def _cmd_import(args) -> int:
+
+def _cmd_import(args, argv: list[str]) -> int:
     from .pipeline import ImportOptions, run
 
     p = Progress(json_mode=args.json)
+    out_dir = Path(args.out).expanduser()
+    log_dir = out_dir / ".logs"
+    log_path = diagnostics.start_log(log_dir, argv, verbose=args.verbose)
     opt = ImportOptions(
         source=args.source,
-        out_dir=Path(args.out).expanduser(),
+        out_dir=out_dir,
         artist=args.artist,
         title=args.title,
         lang=args.lang,
@@ -32,20 +39,55 @@ def _cmd_import(args) -> int:
         force=set(args.force or []),
     )
     try:
-        run(opt, p)
+        song_dir = run(opt, p)
     except ImportError as e:
+        log.exception("missing dependency")
         p.error(f"missing dependency ({e.name}); install the ML extra: "
-                "pip install 'karaoke-gen[ml]' (see generator/README.md)")
+                "pip install 'karaoke-gen[ml]' (see generator/README.md)", log=str(log_path))
+        _failure_hint(args, log_path)
         return 2
     except Exception as e:  # report every failure to the game as an event
-        p.error(f"{type(e).__name__}: {e}")
+        log.exception("import failed")
+        p.error(f"{type(e).__name__}: {e}", log=str(log_path))
+        _failure_hint(args, log_path)
         if args.debug:
             raise
         return 1
+    finally:
+        diagnostics.stop_log()
+        diagnostics.prune_logs(log_dir)
+    try:
+        shutil.copy(log_path, song_dir / ".cache" / "import.log")
+    except OSError:
+        pass
+    if not args.json:
+        print(f"Log: {log_path}")
     return 0
 
 
-def _cmd_lyrics(args) -> int:
+def _failure_hint(args, log_path: Path) -> None:
+    if args.json:
+        return
+    print(
+        "\nImport failed. To get help, paste these two things:\n"
+        f"  1. the log file: {log_path}\n"
+        "  2. the output of: karaoke-gen doctor",
+        file=sys.stderr,
+    )
+
+
+def _cmd_doctor(args, argv: list[str]) -> int:
+    report = diagnostics.environment(check_network=not args.no_network,
+                                     out_dir=Path(args.out).expanduser())
+    if args.json:
+        report["problems"] = diagnostics.problems(report)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(diagnostics.format_report(report))
+    return 1 if diagnostics.problems(report) else 0
+
+
+def _cmd_lyrics(args, argv: list[str]) -> int:
     try:
         hit = lrclib.find(args.title, args.artist, duration_s=args.duration)
     except OSError as e:
@@ -58,7 +100,7 @@ def _cmd_lyrics(args) -> int:
     return 0
 
 
-def _cmd_export(args) -> int:
+def _cmd_export(args, argv: list[str]) -> int:
     song_json = Path(args.song)
     if song_json.is_dir():
         song_json = song_json / "song.json"
@@ -69,7 +111,7 @@ def _cmd_export(args) -> int:
     return 0
 
 
-def _cmd_convert(args) -> int:
+def _cmd_convert(args, argv: list[str]) -> int:
     src = Path(args.txt)
     song = ultrastar.load(src)
     out = Path(args.out) if args.out else src.with_name("song.json")
@@ -102,8 +144,16 @@ def build_parser() -> argparse.ArgumentParser:
                      help="redo these cached steps")
     imp.add_argument("--json", action="store_true",
                      help="machine-readable progress (one JSON object per line)")
+    imp.add_argument("--verbose", action="store_true",
+                     help="print the detailed log to the console as well")
     imp.add_argument("--debug", action="store_true", help="show full tracebacks")
     imp.set_defaults(func=_cmd_import)
+
+    doc = sub.add_parser("doctor", help="check the setup and print a report to paste")
+    doc.add_argument("--out", default="Songs", help="song library folder (for disk space)")
+    doc.add_argument("--no-network", action="store_true", help="skip the network checks")
+    doc.add_argument("--json", action="store_true")
+    doc.set_defaults(func=_cmd_doctor)
 
     lyr = sub.add_parser("lyrics", help="look up lyrics on LRCLIB")
     lyr.add_argument("artist")
@@ -124,8 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    return args.func(args, argv)
 
 
 if __name__ == "__main__":

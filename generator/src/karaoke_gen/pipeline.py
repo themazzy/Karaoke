@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 import uuid
@@ -19,6 +20,8 @@ from .chart import SongMap, Track
 from .lyrics_text import LyricLine, looks_czech, parse_lrc, parse_plain, parse_subtitles
 from .notes import TimedLine, TimedSyllable, build_notes
 from .progress import Progress
+
+log = logging.getLogger("karaoke_gen")
 
 
 @dataclass
@@ -123,21 +126,33 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
                 "encode": {"decode", "separate"}}
     redone: set[str] = set()
+    force = set(opt.force)
 
     def cached(step: str, *paths: Path) -> bool:
-        if step in opt.force or upstream.get(step, set()) & redone:
+        if step in force or upstream.get(step, set()) & redone:
             return False
         return all(x.exists() for x in paths)
 
-    # 3. Decode
+    # 3. Decode. A different recording under the same artist and title must
+    # not reuse the old stems, so the cache remembers which source it came from.
     original_wav = cache / "original.wav"
+    source_file = cache / "source.json"
+    fingerprint = _fingerprint(src, opt.source)
+    previous = (json.loads(source_file.read_text(encoding="utf-8"))
+                if source_file.exists() else None)
+    if previous is not None and previous != fingerprint:
+        p.warn("source differs from the cached import; redoing every step")
+        force |= {"decode", "separate", "pitch", "align", "encode"}
     if cached("decode", original_wav):
         p.step("decode", cached=True)
     else:
         p.step("decode", "FFmpeg to 44.1 kHz WAV")
         media.to_wav(src, original_wav)
         redone.add("decode")
+    if previous != fingerprint:
+        source_file.write_text(json.dumps(fingerprint), encoding="utf-8")
     duration_s = media.duration_s(original_wav)
+    log.info("source %s, fingerprint %s, duration %.1f s", src, fingerprint, duration_s)
 
     # 4. Separate
     vocals_wav, inst_wav = cache / "vocals.wav", cache / "instrumental.wav"
@@ -177,9 +192,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # 7. Align
     align_file = cache / "alignment.json"
-    lyrics_key = hashlib.sha1(
-        (lang + "\n" + "\n".join(f"{x.start_ms}|{x.text}" for x in choice.lines)).encode()
-    ).hexdigest()
+    key_text = "\n".join(f"{x.start_ms}|{x.end_ms}|{x.text}" for x in choice.lines)
+    lyrics_key = hashlib.sha1(f"{lang}\n{key_text}".encode()).hexdigest()
     timed = _load_alignment(align_file, lyrics_key) if cached("align", align_file) else None
     if timed is not None:
         p.step("align", cached=True)
@@ -201,6 +215,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # 8. Chart
     p.step("chart")
+    voiced = float((curve.confidence >= 0.5).mean()) if len(curve.hz) else 0.0
+    log.info("pitch curve: %d frames, %.0f%% voiced; alignment: %d lines, %d syllables",
+             len(curve.hz), voiced * 100, len(timed), sum(len(t.syllables) for t in timed))
     lines = build_notes(timed, curve)
     meta = {
         "title": title, "artist": artist, "album": tags.get("album"),
@@ -248,6 +265,10 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         video=video,
     )
     problems = song.validate()
+    types: dict[str, int] = {}
+    for n in song.tracks[0].notes():
+        types[n.type] = types.get(n.type, 0) + 1
+    log.info("chart: %d lines, note types %s", len(lines), types)
     for msg in problems[:10]:
         p.warn(msg)
     song.save(song_dir / "song.json")
@@ -256,6 +277,21 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     notes = sum(len(x.notes) for x in lines)
     p.done(str(song_dir), lines=len(lines), notes=notes, problems=len(problems))
     return song_dir
+
+
+def _fingerprint(src: Path, source: str) -> dict:
+    """Identity of the imported recording: the URL for downloads, otherwise
+    size plus a hash of the first and last MiB of the file."""
+    if youtube.is_url(source):
+        return {"url": source}
+    h = hashlib.sha1()
+    size = src.stat().st_size
+    with src.open("rb") as f:
+        h.update(f.read(1 << 20))
+        if size > 2 << 20:
+            f.seek(-(1 << 20), 2)
+            h.update(f.read())
+    return {"size": size, "sha1": h.hexdigest()}
 
 
 def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float,

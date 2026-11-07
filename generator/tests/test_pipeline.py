@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from helpers import make_curve
@@ -154,3 +155,21 @@ def test_interrupted_reimport_never_reuses_old_stems(tmp_path, stub_ml, monkeypa
     capsys.readouterr()
     assert cli.main(["import", str(b), *args]) == 0
     assert calls == [1]
+
+
+def test_failed_decode_leaves_no_cached_file(tmp_path, monkeypatch):
+    from karaoke_gen import media
+
+    src = tmp_path / "s.wav"
+    _tone(src)
+    dst = tmp_path / "original.wav"
+
+    def crash(args):
+        Path(args[-1]).write_bytes(b"RIFF partial")  # FFmpeg died mid-write
+        raise RuntimeError("No space left on device")
+
+    monkeypatch.setattr(media, "_run", crash)
+    with pytest.raises(RuntimeError):
+        media.to_wav(src, dst)
+    assert not dst.exists()
+    assert not list(tmp_path.glob("*.part.*"))

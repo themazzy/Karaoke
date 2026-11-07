@@ -35,6 +35,23 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
     return proc
 
 
+def _partial(dst: Path) -> Path:
+    """Temporary sibling with the same extension, so FFmpeg picks the right format."""
+    return dst.with_name(f"{dst.stem}.part{dst.suffix}")
+
+
+def _ffmpeg_to(dst: Path, args: list[str]) -> Path:
+    """Run FFmpeg into a temporary file and rename it only on success, so a
+    crash or a full disk never leaves a half-written file that looks cached."""
+    tmp = _partial(dst)
+    try:
+        _run([*args, str(tmp)])
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dst
+
+
 def probe(path: Path) -> dict:
     out = _run([require("ffprobe"), "-v", "error", "-print_format", "json",
                 "-show_format", "-show_streams", str(path)]).stdout
@@ -54,24 +71,21 @@ def has_video(path: Path) -> bool:
 
 def to_wav(src: Path, dst: Path, sample_rate: int = 44100, channels: int = 2) -> Path:
     """Decode any audio/video file to a float WAV for the ML steps."""
-    _run([require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-vn",
-          "-ar", str(sample_rate), "-ac", str(channels), "-c:a", "pcm_f32le", str(dst)])
-    return dst
+    return _ffmpeg_to(dst, [require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-vn",
+                            "-ar", str(sample_rate), "-ac", str(channels), "-c:a", "pcm_f32le"])
 
 
 def to_ogg(src: Path, dst: Path, quality: int = 6) -> Path:
     """Ogg Vorbis, which Godot loads at runtime with AudioStreamOggVorbis.load_from_file()."""
-    _run([require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-vn",
-          "-c:a", "libvorbis", "-q:a", str(quality), str(dst)])
-    return dst
+    return _ffmpeg_to(dst, [require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-vn",
+                            "-c:a", "libvorbis", "-q:a", str(quality)])
 
 
 def to_theora(src: Path, dst: Path, height: int = 720, quality: int = 7) -> Path:
     """Ogg Theora video without audio, the only video format Godot 4 plays."""
-    _run([require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-an",
-          "-vf", f"scale=-2:'min({height},ih)'", "-r", "30",
-          "-c:v", "libtheora", "-q:v", str(quality), str(dst)])
-    return dst
+    return _ffmpeg_to(dst, [require("ffmpeg"), "-y", "-v", "error", "-i", str(src), "-an",
+                            "-vf", f"scale=-2:'min({height},ih)'", "-r", "30",
+                            "-c:v", "libtheora", "-q:v", str(quality)])
 
 
 def extract_cover(src: Path, dst: Path) -> Path | None:

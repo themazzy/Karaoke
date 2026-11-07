@@ -361,8 +361,10 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
 
 def _save_alignment(path: Path, timed: list[TimedLine], key: str) -> None:
     lines = [[[s.text, s.start_ms, s.end_ms] for s in line.syllables] for line in timed]
-    path.write_text(json.dumps({"lyrics_key": key, "lines": lines}, ensure_ascii=False),
-                    encoding="utf-8")
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(json.dumps({"lyrics_key": key, "lines": lines}, ensure_ascii=False),
+                   encoding="utf-8")
+    tmp.replace(path)
 
 
 def _load_alignment(path: Path, key: str) -> list[TimedLine] | None:

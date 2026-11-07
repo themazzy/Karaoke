@@ -282,3 +282,25 @@ def test_cpu_device_keeps_separation_off_the_gpu(tmp_path, monkeypatch):
     separate.separate(tmp_path / "in.wav", tmp_path, device="cpu")
     assert seen["model"] == separate.CPU_MODEL
     assert seen["devices"] == ("cpu", ["CPUExecutionProvider"])
+
+
+def test_subtitle_failure_does_not_stop_youtube_download(tmp_path, monkeypatch):
+    from karaoke_gen import youtube
+
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if "--skip-download" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "ERROR: HTTP Error 429")
+        (tmp_path / "source.info.json").write_text('{"title": "A - B"}', encoding="utf-8")
+        (tmp_path / "source.mkv").write_bytes(b"")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(youtube, "_run", fake_run)
+    monkeypatch.setattr(youtube, "_ytdlp_cmd", lambda: ["yt-dlp"])
+    dl = youtube.download("https://youtu.be/x", tmp_path)
+    assert dl.media.name == "source.mkv" and dl.subtitles == {}
+    sub_cmd = calls[1]
+    langs = sub_cmd[sub_cmd.index("--sub-langs") + 1].split(",")
+    assert "cs" in langs and "cs.*" not in langs

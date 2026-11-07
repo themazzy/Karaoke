@@ -154,8 +154,23 @@ def build_notes(
         notes = _merge_and_fix(notes, min_note_ms)
         if notes:
             out_lines.append(Line(notes[0].t, notes[-1].end, notes))
+    _resolve_overlaps(out_lines)
     _mark_golden(out_lines, midi, hop, golden_share)
     return out_lines
+
+
+def _resolve_overlaps(lines: list[Line]) -> None:
+    """Make notes strictly sequential across the whole track. Aligned words can
+    come back out of order or reach into the next line's padded window; a note
+    that starts before the previous one ends is moved to start at that end."""
+    prev_end = -1
+    for line in lines:
+        for n in line.notes:
+            if n.t < prev_end:
+                end = max(n.end, prev_end + 1)
+                n.t, n.d = prev_end, end - prev_end
+            prev_end = n.end
+        line.start_ms, line.end_ms = line.notes[0].t, line.notes[-1].end
 
 
 def _merge_and_fix(notes: list[Note], min_note_ms: int) -> list[Note]:

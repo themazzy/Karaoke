@@ -304,6 +304,7 @@ def test_subtitle_failure_does_not_stop_youtube_download(tmp_path, monkeypatch):
     sub_cmd = calls[1]
     langs = sub_cmd[sub_cmd.index("--sub-langs") + 1].split(",")
     assert "cs" in langs and "cs.*" not in langs
+    assert not any("[" in x for x in langs)  # no patterns: yt-dlp ignores case
 
 
 def test_creator_subtitles_win_over_auto_captions(tmp_path):

@@ -60,13 +60,18 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def _sub_langs(langs: tuple[str, ...]) -> str:
-    """Exact tracks only: the language, its regional variants and the original
-    of auto captions. A loose `cs.*` also matches dozens of machine translations
-    (e.g. cs-zh-Hant), which gets the download rate-limited (HTTP 429)."""
+    """Exact tracks only: the language, its main regional variants and the
+    original of auto captions. A loose `cs.*` also matches dozens of machine
+    translations (e.g. cs-zh-Hant), which gets the download rate-limited (HTTP
+    429). yt-dlp matches case-insensitively, so a `cs-[A-Z][A-Z]` pattern would
+    still catch translations such as cs-en; the regions are listed instead."""
     out = []
     for lang in langs:
-        out += [lang, f"{lang}-orig", f"{lang}-[A-Z][A-Z]"]
+        out += [lang, f"{lang}-orig", *REGIONS.get(lang, ())]
     return ",".join(out)
+
+
+REGIONS = {"cs": ("cs-CZ",), "en": ("en-US", "en-GB", "en-AU", "en-CA")}
 
 
 def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),

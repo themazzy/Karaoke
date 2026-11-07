@@ -45,3 +45,14 @@ def test_long_steady_notes_become_golden():
     lines = build_notes([TimedLine(sylls)], curve)
     golden = [n for n in lines[0].notes if n.type == "golden"]
     assert golden and golden[0].t == 15000
+
+
+def test_notes_never_overlap_across_lines():
+    curve = make_curve([(1000, 4000, 60)], 5000)
+    lines = [TimedLine([TimedSyllable("la ", 1000, 1600), TimedSyllable("la", 1500, 2200)]),
+             TimedLine([TimedSyllable("da ", 2000, 2600), TimedSyllable("da", 1900, 3000)])]
+    out = build_notes(lines, curve)
+    notes = [n for line in out for n in line.notes]
+    assert all(b.t >= a.end for a, b in zip(notes, notes[1:], strict=False))
+    assert all(n.d > 0 for n in notes)
+    assert out[1].start_ms == out[1].notes[0].t

@@ -254,6 +254,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     log.info("pitch curve: %d frames, %.0f%% voiced; alignment: %d lines, %d syllables",
              len(curve.hz), voiced * 100, len(timed), sum(len(t.syllables) for t in timed))
     lines = build_notes(timed, curve)
+    if choice.lines and not lines:
+        raise RuntimeError(f"alignment produced no notes for {len(choice.lines)} lyric lines "
+                           f"(lyrics from {choice.source}); try --aligner or --lyrics")
     meta = {
         "title": title, "artist": artist, "album": tags.get("album"),
         "language": lang, "duration_ms": int(duration_s * 1000),

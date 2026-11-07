@@ -111,3 +111,10 @@ def test_syllable_before_a_pause_ends_with_its_voiced_run():
     assert second.start_ms == 10000 and second.end_ms == 11000
     untimed = align_by_voicing([LyricLine("la la")], curve, "en")
     assert untimed[0].syllables[0].end_ms <= 2100
+
+
+def test_untimed_lyrics_survive_a_curve_without_voiced_frames():
+    curve = make_curve([], 6000)
+    timed = align_by_voicing([LyricLine("la la"), LyricLine("da da")], curve, "en")
+    assert len(timed) == 2 and all(t.syllables for t in timed)
+    assert timed[1].syllables[0].start_ms > timed[0].syllables[0].start_ms

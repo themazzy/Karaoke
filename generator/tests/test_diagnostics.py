@@ -28,6 +28,20 @@ def test_problems_explain_missing_pieces():
     assert "FFmpeg" in found and "audio-separator" in found and "yt-dlp" in found
 
 
+def test_problems_flag_cpu_torch_and_duplicate_onnxruntime():
+    pk = {k: "1.0" for k in diagnostics.PACKAGES}
+    pk["torch"] = "2.8.0"
+    report = {"tools": {"ffmpeg": "x", "libvorbis": True, "libtheora": True,
+                        "nvidia-smi": "RTX 3090", "deno": "x"},
+              "gpu": {"cuda_available": False}, "packages": pk}
+    found = " ".join(diagnostics.problems(report))
+    assert "CPU-only build" in found and "whl/cu128" in found
+    assert "onnxruntime-gpu" in found
+    pk["torch"], pk["onnxruntime"] = "2.8.0+cu128", "missing"
+    report["gpu"]["cuda_available"] = True
+    assert diagnostics.problems(report) == []
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
 def test_failed_import_writes_log_with_traceback(tmp_path, monkeypatch, capsys):
     src = tmp_path / "s.wav"

@@ -123,3 +123,31 @@ def test_different_recording_same_name_is_not_reused(tmp_path, stub_ml, capsys):
     cached = {e["step"] for e in events if e["event"] == "step" and e["cached"]}
     assert not {"decode", "separate", "pitch", "align"} & cached
     assert any("source differs" in e["message"] for e in events if e["event"] == "warning")
+
+
+def test_interrupted_reimport_never_reuses_old_stems(tmp_path, stub_ml, monkeypatch, capsys):
+    out = tmp_path / "Songs"
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    for path, freq in ((a, 262), (b, 330)):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency={freq}:duration=8", str(path)], check=True)
+    args = ["--out", str(out), "--offline", "--aligner", "voicing", "--json",
+            "--lyrics", str(lrc), "--artist", "X", "--title", "Y"]
+    assert cli.main(["import", str(a), *args]) == 0
+
+    real = separate.separate
+
+    def fail(*a, **k):
+        raise MemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(separate, "separate", fail)
+    assert cli.main(["import", str(b), *args]) == 1
+    assert not (out / "X - Y" / ".cache" / "vocals.wav").exists()
+
+    calls = []
+    monkeypatch.setattr(separate, "separate", lambda *a, **k: calls.append(1) or real(*a, **k))
+    capsys.readouterr()
+    assert cli.main(["import", str(b), *args]) == 0
+    assert calls == [1]

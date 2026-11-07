@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "karaoke-gen"
+version = "0.1.0"
+description = "Turns a song file or YouTube link into a playable karaoke map (song.json)."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "pyphen>=0.15",
+  "tinytag>=2.0",
+]
+
+[project.optional-dependencies]
+# Downloading from YouTube (personal use).
+youtube = ["yt-dlp>=2025.10.22"]
+# Heavy machine-learning steps. Install PyTorch with CUDA first, see README.
+ml = [
+  "audio-separator[gpu]>=0.30",
+  "torchcrepe>=0.0.23",
+  "whisperx>=3.4",
+]
+# CPU-only pitch fallback (pYIN) when torchcrepe is not installed.
+lite = ["librosa>=0.10"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+karaoke-gen = "karaoke_gen.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/karaoke_gen"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

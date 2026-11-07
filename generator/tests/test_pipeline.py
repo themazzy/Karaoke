@@ -1,0 +1,97 @@
+"""End-to-end import with FFmpeg but stubbed ML steps (no GPU, no network)."""
+
+import json
+import shutil
+import subprocess
+
+import pytest
+from helpers import make_curve
+
+from karaoke_gen import cli, pipeline, pitch, separate
+from karaoke_gen.chart import SongMap
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
+
+
+def _tone(path, video=False):
+    args = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=262:duration=8"]
+    if video:
+        args += ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=8", "-shortest"]
+    args += ["-metadata", "artist=Testovací kapela", "-metadata", "title=Píseň", str(path)]
+    subprocess.run(args, check=True)
+
+
+@pytest.fixture
+def stub_ml(monkeypatch):
+    def fake_separate(wav, outdir, model=None, model_dir=None):
+        shutil.copy(wav, outdir / "vocals.wav")
+        shutil.copy(wav, outdir / "instrumental.wav")
+        return outdir / "vocals.wav", outdir / "instrumental.wav"
+
+    curve = make_curve([(1000, 2000, 60), (2000, 3000, 62), (4000, 5000, 64), (5000, 6500, 65)],
+                       8000)
+    monkeypatch.setattr(separate, "separate", fake_separate)
+    monkeypatch.setattr(pitch, "extract", lambda *a, **k: curve)
+
+
+def test_import_local_file_with_sidecar_lrc(tmp_path, stub_ml, capsys):
+    src = tmp_path / "in" / "song.flac"
+    src.parent.mkdir()
+    _tone(src)
+    src.with_suffix(".lrc").write_text("[00:01.00]Hvězdo má\n[00:04.00]Zpívej dál\n[00:07.00]\n",
+                                       encoding="utf-8")
+    out = tmp_path / "Songs"
+    code = cli.main(["import", str(src), "--out", str(out), "--aligner", "voicing",
+                     "--offline", "--json"])
+    events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert code == 0, events
+    assert events[-1]["event"] == "done"
+    song_dir = out / "Testovací kapela - Píseň"
+    assert song_dir.is_dir()
+    song = SongMap.load(song_dir / "song.json")
+    assert song.validate() == []
+    assert song.meta["language"] == "cs"
+    assert song.meta["lyrics_source"] == "file:song.lrc"
+    texts = [line.text for line in song.tracks[0].lines]
+    assert texts == ["Hvězdo má", "Zpívej dál"]
+    pitches = {n.pitch for n in song.tracks[0].notes()}
+    assert pitches <= {60, 62, 64, 65}
+    for f in ("original.ogg", "instrumental.ogg", "vocals.ogg", "song.txt"):
+        assert (song_dir / f).exists(), f
+    assert not (out / ".incoming").exists()
+
+    # Second run reuses every cached step.
+    capsys.readouterr()
+    cli.main(["import", str(src), "--out", str(out), "--aligner", "voicing", "--offline",
+              "--json"])
+    steps = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    cached = {e["step"] for e in steps if e["event"] == "step" and e["cached"]}
+    assert {"decode", "separate", "pitch", "align"} <= cached
+
+
+def test_import_video_makes_theora_background(tmp_path, stub_ml, capsys):
+    src = tmp_path / "clip.mkv"
+    _tone(src, video=True)
+    lrc = tmp_path / "words.lrc"
+    lrc.write_text("[00:01.00]la la la\n[00:04.00]da da da\n", encoding="utf-8")
+    song_dir = pipeline.run(pipeline.ImportOptions(
+        source=str(src), out_dir=tmp_path / "Songs", lyrics_file=lrc, offline=True,
+        aligner="voicing", artist="A", title="B"))
+    song = SongMap.load(song_dir / "song.json")
+    assert song.video == {"file": "background.ogv", "offset_ms": 0}
+    assert (song_dir / "background.ogv").stat().st_size > 0
+    assert (song_dir / "cover.jpg").exists()
+    assert song.meta["language"] == "en"
+
+
+def test_missing_ml_dependency_reports_install_hint(tmp_path, monkeypatch, capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+
+    def boom(*a, **k):
+        raise ImportError("no audio_separator", name="audio_separator")
+
+    monkeypatch.setattr(separate, "separate", boom)
+    code = cli.main(["import", str(src), "--out", str(tmp_path / "S"), "--offline", "--json"])
+    last = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert code == 2 and last["event"] == "error" and "karaoke-gen[ml]" in last["message"]

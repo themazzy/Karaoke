@@ -1,0 +1,198 @@
+"""Timing lyrics to the vocal stem.
+
+Two strategies:
+- `align_whisperx`: word-level forced alignment with a wav2vec2 model
+  (WhisperX). Accurate; needs the `ml` extra.
+- `align_by_voicing`: no model; spreads syllables over the voiced frames of
+  the pitch curve, inside each line's LRC window when one is known. Used as a
+  fallback and in tests.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from .lyrics_text import LyricLine
+from .notes import PitchCurve, TimedLine, TimedSyllable
+from .syllables import count_vowel_weight, split_line
+
+
+@dataclass
+class TimedWord:
+    syllables: list[str]
+    start_ms: int
+    end_ms: int
+
+
+def _split_span(sylls: list[str], start: int, end: int) -> list[TimedSyllable]:
+    weights = np.array([count_vowel_weight(s) for s in sylls], dtype=float)
+    edges = start + np.concatenate([[0], np.cumsum(weights)]) / weights.sum() * (end - start)
+    edges = np.round(edges).astype(int)
+    return [TimedSyllable(s, int(edges[i]), int(edges[i + 1])) for i, s in enumerate(sylls)]
+
+
+def words_to_lines(words_per_line: Sequence[Sequence[TimedWord]]) -> list[TimedLine]:
+    out = []
+    for words in words_per_line:
+        sylls: list[TimedSyllable] = []
+        for w in words:
+            sylls.extend(_split_span(w.syllables, w.start_ms, w.end_ms))
+        if sylls:
+            out.append(TimedLine(sylls))
+    return out
+
+
+def _voiced_mask(curve: PitchCurve, min_conf: float = 0.5) -> np.ndarray:
+    return (curve.hz > 0) & (curve.confidence >= min_conf)
+
+
+def align_by_voicing(
+    lines: Sequence[LyricLine], curve: PitchCurve, lang: str
+) -> list[TimedLine]:
+    """Spread syllables over voiced time. Lines with LRC start times are kept
+    inside their window; untimed lyrics are spread over the whole song."""
+    voiced = _voiced_mask(curve)
+    hop = curve.hop_ms
+    total_ms = int(len(voiced) * hop)
+    split = [split_line(line.text, lang) for line in lines]
+
+    timed = all(line.start_ms is not None for line in lines)
+    result: list[TimedLine] = []
+    if timed:
+        for i, (line, words) in enumerate(zip(lines, split, strict=True)):
+            start = int(line.start_ms)  # type: ignore[arg-type]
+            end = line.end_ms if line.end_ms is not None else start + 6000
+            if i + 1 < len(lines) and lines[i + 1].start_ms is not None:
+                end = min(end, int(lines[i + 1].start_ms))  # type: ignore[arg-type]
+            end = min(end, total_ms) if total_ms else end
+            result.append(_spread(words, voiced, hop, start, max(end, start + 200)))
+        return [r for r in result if r.syllables]
+    # Untimed: map cumulative syllable weight onto cumulative voiced time.
+    flat = [(li, s) for li, words in enumerate(split) for w in words for s in w]
+    if not flat or not voiced.any():
+        return []
+    weights = np.array([count_vowel_weight(s) for _, s in flat])
+    cum_w = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
+    voiced_idx = np.where(voiced)[0]
+    pos = np.clip((cum_w * (len(voiced_idx) - 1)).round().astype(int), 0, len(voiced_idx) - 1)
+    frames = voiced_idx[pos]
+    by_line: dict[int, list[TimedSyllable]] = {}
+    for k, (li, s) in enumerate(flat):
+        t0, t1 = int(frames[k] * hop), int(frames[k + 1] * hop)
+        by_line.setdefault(li, []).append(TimedSyllable(s, t0, max(t1, t0 + int(hop))))
+    return [TimedLine(by_line[k]) for k in sorted(by_line)]
+
+
+def _spread(words, voiced, hop, start_ms, end_ms) -> TimedLine:
+    sylls = [s for w in words for s in w]
+    if not sylls:
+        return TimedLine([])
+    a, b = int(start_ms // hop), int(end_ms // hop)
+    window = voiced[a:b]
+    idx = np.where(window)[0]
+    if len(idx) >= len(sylls):
+        lo, hi = int((a + idx[0]) * hop), int((a + idx[-1] + 1) * hop)
+        # Map syllable weights onto voiced frames only, so pauses stay empty.
+        weights = np.array([count_vowel_weight(s) for s in sylls])
+        cum = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
+        pos = np.clip((cum * (len(idx) - 1)).round().astype(int), 0, len(idx) - 1)
+        edges = [(a + idx[p]) * hop for p in pos]
+        edges[0], edges[-1] = lo, hi
+        out = []
+        for i, s in enumerate(sylls):
+            t0, t1 = int(edges[i]), int(edges[i + 1])
+            out.append(TimedSyllable(s, t0, max(t1, t0 + int(hop))))
+        return TimedLine(out)
+    return TimedLine(_split_span(sylls, int(start_ms), int(end_ms * 0.95 + start_ms * 0.05)))
+
+
+def align_whisperx(
+    vocals_wav: str,
+    lines: Sequence[LyricLine],
+    lang: str,
+    device: str = "cuda",
+    duration_ms: int | None = None,
+) -> list[TimedLine]:
+    """Forced alignment of known lyrics with WhisperX's wav2vec2 models.
+
+    Each lyric line becomes one segment. With LRC times the segment is the
+    line's window, which keeps errors from spreading; without them the whole
+    song is one segment per line spread evenly as a starting guess.
+    """
+    import whisperx  # heavy import, ml extra
+
+    audio = whisperx.load_audio(vocals_wav)
+    dur = duration_ms / 1000 if duration_ms else len(audio) / 16000
+    segments = []
+    for i, line in enumerate(lines):
+        if line.start_ms is not None:
+            start = line.start_ms / 1000
+            if i + 1 < len(lines) and lines[i + 1].start_ms is not None:
+                end = lines[i + 1].start_ms / 1000  # type: ignore[operator]
+            else:
+                end = min(dur, start + 8)
+        else:
+            start, end = dur * i / len(lines), dur * (i + 1) / len(lines)
+        segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})
+
+    model, metadata = whisperx.load_align_model(language_code=lang, device=device)
+    aligned = whisperx.align(segments, model, metadata, audio, device,
+                             return_char_alignments=False)
+    out_words: list[list[TimedWord]] = []
+    for seg, line in zip(aligned["segments"], lines, strict=False):
+        words_sylls = split_line(line.text, lang)
+        wx_words = seg.get("words", [])
+        timed: list[TimedWord] = []
+        seg_start = int(seg["start"] * 1000)
+        seg_end = int(seg["end"] * 1000)
+        for wi, sylls in enumerate(words_sylls):
+            w = wx_words[wi] if wi < len(wx_words) else {}
+            if "start" in w and "end" in w:
+                timed.append(TimedWord(sylls, int(w["start"] * 1000), int(w["end"] * 1000)))
+            else:
+                timed.append(TimedWord(sylls, -1, -1))
+        _fill_missing(timed, seg_start, seg_end)
+        out_words.append(timed)
+    return words_to_lines(out_words)
+
+
+def _fill_missing(words: list[TimedWord], seg_start: int, seg_end: int) -> None:
+    """Words WhisperX could not align (numbers, symbols) get the gap between
+    their aligned neighbours."""
+    i = 0
+    n = len(words)
+    while i < n:
+        if words[i].start_ms >= 0:
+            i += 1
+            continue
+        j = i
+        while j < n and words[j].start_ms < 0:
+            j += 1
+        lo = words[i - 1].end_ms if i > 0 else seg_start
+        hi = words[j].start_ms if j < n else seg_end
+        hi = max(hi, lo + 100 * (j - i))
+        step = (hi - lo) / (j - i)
+        for k in range(i, j):
+            words[k].start_ms = int(lo + step * (k - i))
+            words[k].end_ms = int(lo + step * (k - i + 1))
+        i = j
+
+
+def transcribe_whisperx(vocals_wav: str, lang: str | None, device: str = "cuda",
+                        model_name: str = "large-v3") -> tuple[list[LyricLine], str]:
+    """Last-resort lyrics: transcribe the vocal stem. Returns (lines, language)."""
+    import whisperx
+
+    compute = "float16" if device == "cuda" else "int8"
+    model = whisperx.load_model(model_name, device, compute_type=compute, language=lang)
+    audio = whisperx.load_audio(vocals_wav)
+    result = model.transcribe(audio, batch_size=16, language=lang)
+    lines = [
+        LyricLine(seg["text"].strip(), int(seg["start"] * 1000), int(seg["end"] * 1000))
+        for seg in result["segments"]
+        if seg.get("text", "").strip()
+    ]
+    return lines, result.get("language", lang or "en")

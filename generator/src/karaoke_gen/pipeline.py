@@ -1,0 +1,309 @@
+"""The import pipeline: source file or URL in, playable song folder out.
+
+Every step caches its output in <song>/.cache, so re-running after a failure
+or with a different option only redoes what is needed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import __version__, align, lrclib, media, pitch, separate, ultrastar, youtube
+from .chart import SongMap, Track
+from .lyrics_text import LyricLine, looks_czech, parse_lrc, parse_plain, parse_subtitles
+from .notes import TimedLine, TimedSyllable, build_notes
+from .progress import Progress
+
+
+@dataclass
+class ImportOptions:
+    source: str
+    out_dir: Path
+    artist: str | None = None
+    title: str | None = None
+    lang: str | None = None
+    lyrics_file: Path | None = None
+    offline: bool = False
+    separation_model: str | None = None
+    pitch_method: str = "auto"  # auto | crepe | pyin
+    aligner: str = "auto"  # auto | whisperx | voicing
+    device: str | None = None
+    ultrastar: bool = True
+    force: set[str] = field(default_factory=set)  # step names to redo
+
+
+@dataclass
+class LyricsChoice:
+    lines: list[LyricLine]
+    source: str
+
+
+def safe_name(text: str) -> str:
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text).strip(" .")
+    return re.sub(r"\s+", " ", text)[:120] or "Unknown"
+
+
+def _device(opt: ImportOptions) -> str:
+    if opt.device:
+        return opt.device
+    return "cuda" if separate.gpu_available() else "cpu"
+
+
+def _read_tags(path: Path) -> dict:
+    try:
+        from tinytag import TinyTag
+    except ImportError:
+        return {}
+    try:
+        tag = TinyTag.get(str(path), image=True)
+    except Exception:
+        return {}
+    out = {"artist": tag.artist, "title": tag.title, "album": tag.album,
+           "duration_s": tag.duration}
+    other = getattr(tag, "other", {}) or {}
+    lyr = other.get("lyrics")
+    if isinstance(lyr, list):
+        lyr = lyr[0] if lyr else None
+    out["lyrics"] = lyr
+    images = getattr(tag, "images", None)
+    cover = getattr(images, "front_cover", None) if images else None
+    out["cover"] = getattr(cover, "data", None)
+    return {k: v for k, v in out.items() if v}
+
+
+def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
+    p = progress or Progress()
+    opt.out_dir.mkdir(parents=True, exist_ok=True)
+    staging = opt.out_dir / ".incoming" / uuid.uuid4().hex[:8]
+    staging.mkdir(parents=True)
+
+    # 1. Source
+    yt: youtube.Download | None = None
+    if youtube.is_url(opt.source):
+        p.step("download", opt.source)
+        yt = youtube.download(opt.source, staging)
+        src = yt.media
+    else:
+        src = Path(opt.source).expanduser().resolve()
+        if not src.exists():
+            raise FileNotFoundError(src)
+        p.step("download", "local file", cached=True)
+
+    # 2. Metadata
+    p.step("metadata")
+    tags = _read_tags(src) if not yt else {}
+    if yt:
+        a, t = youtube.guess_artist_title(yt.info)
+        tags.update({"artist": a, "title": t, "duration_s": yt.info.get("duration"),
+                     "album": yt.info.get("album")})
+    artist = opt.artist or tags.get("artist") or "Unknown artist"
+    title = opt.title or tags.get("title") or src.stem
+    song_dir = opt.out_dir / safe_name(f"{artist} - {title}")
+    cache = song_dir / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    for f in staging.iterdir():
+        shutil.move(str(f), cache / f.name)
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        staging.parent.rmdir()  # only succeeds when no other import is running
+    except OSError:
+        pass
+    if yt:
+        src = cache / yt.media.name
+        yt.subtitles = {k: cache / v.name for k, v in yt.subtitles.items()}
+    p.info(f"{artist} - {title}", artist=artist, title=title)
+
+    def cached(step: str, *paths: Path) -> bool:
+        return step not in opt.force and all(x.exists() for x in paths)
+
+    # 3. Decode
+    original_wav = cache / "original.wav"
+    if cached("decode", original_wav):
+        p.step("decode", cached=True)
+    else:
+        p.step("decode", "FFmpeg to 44.1 kHz WAV")
+        media.to_wav(src, original_wav)
+    duration_s = media.duration_s(original_wav)
+
+    # 4. Separate
+    vocals_wav, inst_wav = cache / "vocals.wav", cache / "instrumental.wav"
+    if cached("separate", vocals_wav, inst_wav):
+        p.step("separate", cached=True)
+    else:
+        p.step("separate", opt.separation_model or "default model")
+        separate.separate(original_wav, cache, opt.separation_model)
+
+    # 5. Pitch
+    pitch_file = cache / "vocals_pitch.f32"
+    if cached("pitch", pitch_file):
+        p.step("pitch", cached=True)
+        curve = pitch.load(pitch_file)
+    else:
+        p.step("pitch", opt.pitch_method)
+        curve = pitch.extract(vocals_wav, opt.device, opt.pitch_method)
+        pitch.save(curve, pitch_file)
+
+    # 6. Lyrics
+    p.step("lyrics")
+    choice = find_lyrics(opt, src, tags, yt, duration_s, p)
+    lang = opt.lang or tags.get("language")
+    if choice is None:
+        p.warn("no lyrics found; transcribing the vocals with Whisper, please check them")
+        lines, lang = align.transcribe_whisperx(str(vocals_wav), lang, _device(opt))
+        choice = LyricsChoice(lines, "whisper")
+    lang = lang or ("cs" if looks_czech(" ".join(x.text for x in choice.lines)) else "en")
+    p.info(f"lyrics from {choice.source}, {len(choice.lines)} lines, language {lang}",
+           lyrics_source=choice.source, language=lang)
+    (cache / "lyrics.json").write_text(json.dumps(
+        {"source": choice.source, "language": lang,
+         "lines": [x.__dict__ for x in choice.lines]}, ensure_ascii=False, indent=1),
+        encoding="utf-8")
+
+    # 7. Align
+    align_file = cache / "alignment.json"
+    lyrics_key = hashlib.sha1(
+        (lang + "\n" + "\n".join(f"{x.start_ms}|{x.text}" for x in choice.lines)).encode()
+    ).hexdigest()
+    timed = _load_alignment(align_file, lyrics_key) if cached("align", align_file) else None
+    if timed is not None:
+        p.step("align", cached=True)
+    else:
+        timed = None
+        if opt.aligner in ("auto", "whisperx"):
+            try:
+                p.step("align", f"WhisperX ({lang})")
+                timed = align.align_whisperx(str(vocals_wav), choice.lines, lang, _device(opt),
+                                             int(duration_s * 1000))
+            except ImportError:
+                if opt.aligner == "whisperx":
+                    raise
+                p.warn("WhisperX not installed; using voicing-based timing (less precise)")
+        if timed is None:
+            p.step("align", "voicing")
+            timed = align.align_by_voicing(choice.lines, curve, lang)
+        _save_alignment(align_file, timed, lyrics_key)
+
+    # 8. Chart
+    p.step("chart")
+    lines = build_notes(timed, curve)
+    meta = {
+        "title": title, "artist": artist, "album": tags.get("album"),
+        "language": lang, "duration_ms": int(duration_s * 1000),
+        "source": "youtube" if yt else "file", "lyrics_source": choice.source,
+        "generator": f"karaoke-gen {__version__}",
+    }
+    if yt:
+        meta["url"] = yt.info.get("webpage_url", opt.source)
+
+    # 9. Encode for the game
+    with_video = media.has_video(src)
+    p.step("encode", "Ogg Vorbis stems" + (", Ogg Theora video" if with_video else ""))
+    audio = {}
+    for name, wav in (("original", original_wav), ("instrumental", inst_wav),
+                      ("vocals", vocals_wav)):
+        ogg = song_dir / f"{name}.ogg"
+        if not cached("encode", ogg):
+            media.to_ogg(wav, ogg)
+        audio[name] = ogg.name
+    audio["offset_ms"] = 0
+    video = None
+    if with_video:
+        ogv = song_dir / "background.ogv"
+        if not cached("encode", ogv):
+            media.to_theora(src, ogv)
+        video = {"file": ogv.name, "offset_ms": 0}
+    cover = song_dir / "cover.jpg"
+    if not cover.exists():
+        if tags.get("cover"):
+            cover.write_bytes(tags["cover"])
+        elif video:
+            media.video_thumbnail(src, cover, at_s=min(10.0, duration_s / 3))
+        else:
+            media.extract_cover(src, cover)
+    if cover.exists():
+        meta["cover"] = cover.name
+
+    song = SongMap(
+        meta={k: v for k, v in meta.items() if v is not None},
+        audio=audio,
+        tracks=[Track("P1", lines)],
+        pitch_curve={"file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
+                     "layout": "f32le hz,confidence"},
+        video=video,
+    )
+    problems = song.validate()
+    for msg in problems[:10]:
+        p.warn(msg)
+    song.save(song_dir / "song.json")
+    if opt.ultrastar:
+        ultrastar.export(song, song_dir / "song.txt")
+    notes = sum(len(x.notes) for x in lines)
+    p.done(str(song_dir), lines=len(lines), notes=notes, problems=len(problems))
+    return song_dir
+
+
+def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float,
+                p: Progress) -> LyricsChoice | None:
+    """Lyrics sources in priority order; see docs/map-format.md."""
+    # a) explicit file, b) sidecar next to the source
+    candidates = [opt.lyrics_file] if opt.lyrics_file else []
+    if not youtube.is_url(opt.source):
+        candidates += [src.with_suffix(".lrc"), src.with_suffix(".txt")]
+    for f in candidates:
+        if f and f.exists():
+            text = f.read_text(encoding="utf-8", errors="replace")
+            lines = parse_lrc(text) if f.suffix.lower() == ".lrc" else parse_plain(text)
+            if not lines and f.suffix.lower() == ".txt":
+                lines = parse_lrc(text)
+            if lines:
+                return LyricsChoice(lines, f"file:{f.name}")
+    # c) embedded tags
+    if tags.get("lyrics"):
+        lines = parse_lrc(tags["lyrics"]) or parse_plain(tags["lyrics"])
+        if lines:
+            return LyricsChoice(lines, "tags")
+    # d) LRCLIB
+    artist = opt.artist or tags.get("artist")
+    title = opt.title or tags.get("title")
+    if not opt.offline and artist and title:
+        try:
+            hit = lrclib.find(title, artist, tags.get("album"), duration_s)
+        except Exception as e:  # network trouble must not stop the import
+            p.warn(f"LRCLIB lookup failed: {e}")
+            hit = None
+        if hit:
+            if hit.synced:
+                return LyricsChoice(parse_lrc(hit.synced), f"lrclib:{hit.id}:synced")
+            if hit.plain:
+                return LyricsChoice(parse_plain(hit.plain), f"lrclib:{hit.id}:plain")
+    # e) YouTube creator subtitles, then auto captions
+    if yt and yt.subtitles:
+        order = sorted(yt.subtitles, key=lambda k: (k not in yt.manual_subtitle_langs,
+                                                    k != (opt.lang or "cs"), k != "en"))
+        for lang in order:
+            lines = parse_subtitles(yt.subtitles[lang].read_text(encoding="utf-8"))
+            if lines:
+                kind = "manual" if lang in yt.manual_subtitle_langs else "auto"
+                return LyricsChoice(lines, f"youtube-subs:{lang}:{kind}")
+    return None
+
+
+def _save_alignment(path: Path, timed: list[TimedLine], key: str) -> None:
+    lines = [[[s.text, s.start_ms, s.end_ms] for s in line.syllables] for line in timed]
+    path.write_text(json.dumps({"lyrics_key": key, "lines": lines}, ensure_ascii=False),
+                    encoding="utf-8")
+
+
+def _load_alignment(path: Path, key: str) -> list[TimedLine] | None:
+    """Cached alignment, or None when it was made for different lyrics."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("lyrics_key") != key:
+        return None
+    return [TimedLine([TimedSyllable(t, int(a), int(b)) for t, a, b in line])
+            for line in data["lines"]]

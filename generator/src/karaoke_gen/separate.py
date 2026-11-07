@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # BS-RoFormer vocals model by viperx, one of the best public vocal models.
 DEFAULT_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
@@ -19,15 +22,19 @@ def gpu_available() -> bool:
 
 
 def separate(wav: Path, outdir: Path, model: str | None = None,
-             model_dir: Path | None = None) -> tuple[Path, Path]:
-    """Return (vocals, instrumental) WAV paths."""
+             model_dir: Path | None = None, device: str | None = None) -> tuple[Path, Path]:
+    """Return (vocals, instrumental) WAV paths. `device` "cpu" keeps separation
+    off the GPU even when one is available; None picks automatically."""
     from audio_separator.separator import Separator
 
-    model = model or (DEFAULT_MODEL if gpu_available() else CPU_MODEL)
+    use_gpu = gpu_available() if device is None else device.startswith("cuda")
+    model = model or (DEFAULT_MODEL if use_gpu else CPU_MODEL)
     kwargs = {"output_dir": str(outdir), "output_format": "WAV"}
     if model_dir:
         kwargs["model_file_dir"] = str(model_dir)
     sep = Separator(**kwargs)
+    if not use_gpu:
+        _force_cpu(sep)
     sep.load_model(model_filename=model)
     outputs = [outdir / Path(p).name for p in sep.separate(str(wav))]
     vocals = next(p for p in outputs if "(vocals)" in p.name.lower())
@@ -36,3 +43,13 @@ def separate(wav: Path, outdir: Path, model: str | None = None,
     vocals.replace(final_v)
     other.replace(final_i)
     return final_v, final_i
+
+
+def _force_cpu(sep) -> None:
+    """audio-separator picks CUDA by itself; point both of its backends at the CPU
+    before a model is loaded."""
+    import torch
+
+    sep.torch_device = torch.device("cpu")
+    sep.onnx_execution_provider = ["CPUExecutionProvider"]
+    log.info("separation forced onto the CPU")

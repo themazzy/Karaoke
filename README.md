@@ -12,7 +12,7 @@ Import any song (a local file or a YouTube link), and the generator builds a pla
 | `game/` | The karaoke game | Godot 4.7, GDScript |
 | `core/` | Shared C++ library `karaoke_core`: pitch detection, UDP protocol | C++17, GDExtension + JNI |
 | `android/` | Phone-as-microphone app | Kotlin, Oboe |
-| `docs/` | Map format and protocol specs | |
+| `docs/` | [Map format](docs/map-format.md) and protocol specs | |
 
 ## Milestones
 

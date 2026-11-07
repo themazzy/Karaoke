@@ -1,0 +1,70 @@
+# karaoke-gen
+
+Turns a song file or a YouTube link into a playable song folder for the karaoke game:
+separated vocals and backing track, syllable-timed lyrics and a note chart (`song.json`).
+
+```
+karaoke-gen import "https://www.youtube.com/watch?v=..."
+karaoke-gen import "~/Music/Kabát - Pohoda.flac" --lang cs
+```
+
+## Install (Windows or Linux, NVIDIA GPU)
+
+Requirements: Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) on `PATH`,
+and an NVIDIA driver. For YouTube links, a JavaScript runtime such as [Deno](https://deno.com)
+is also needed by yt-dlp.
+
+```
+cd generator
+uv venv
+# PyTorch with CUDA first (pick the index for your CUDA version at pytorch.org)
+uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+uv pip install -e ".[ml,youtube]"
+```
+
+Without a GPU it still works, just slower: separation uses an ONNX model and alignment runs
+on the CPU. `pip install -e ".[lite]"` adds pYIN pitch detection when PyTorch is not installed.
+
+The first import downloads model weights (separation about 600 MB, alignment about 1.2 GB per
+language); later imports reuse them.
+
+## What `import` does
+
+| Step | Tool | Output in the song folder |
+| --- | --- | --- |
+| download | yt-dlp (URLs only) | `.cache/source.mkv`, `source.info.json`, subtitles |
+| metadata | tinytag, yt-dlp info | artist, title, album, cover |
+| decode | FFmpeg | `.cache/original.wav` |
+| separate | audio-separator, BS-RoFormer (GPU) or MDX-Net (CPU) | `.cache/vocals.wav`, `.cache/instrumental.wav` |
+| pitch | torchcrepe (full, Viterbi), pYIN fallback | `.cache/vocals_pitch.f32` |
+| lyrics | see below | `.cache/lyrics.json` |
+| align | WhisperX wav2vec2, voicing fallback | `.cache/alignment.json` |
+| chart | `notes.py` | `song.json`, `song.txt` (UltraStar) |
+| encode | FFmpeg | `original.ogg`, `instrumental.ogg`, `vocals.ogg`, `background.ogv`, `cover.jpg` |
+
+Each step is cached; run the same import again to resume, or use `--force align` (etc.) to
+redo a step. Lyrics are tried in this order: `--lyrics` file, a `.lrc`/`.txt` next to the
+song, lyrics in the file's tags, [LRCLIB](https://lrclib.net), YouTube creator subtitles,
+YouTube auto captions, and finally a Whisper transcription.
+
+## Other commands
+
+```
+karaoke-gen lyrics "Kabát" "Pohoda" --duration 215    # print LRCLIB lyrics
+karaoke-gen export-ultrastar "Songs/Kabát - Pohoda"     # song.json -> song.txt
+karaoke-gen convert-ultrastar path/to/song.txt          # UltraStar -> song.json
+```
+
+`--json` prints one JSON object per line (`step`, `info`, `warning`, `error`, `done`), which is
+what the game's import screen reads.
+
+## Development
+
+```
+uv pip install -e ".[dev]"
+pytest
+ruff check src tests
+```
+
+The unit tests cover parsing, syllables, note building, alignment fallback, UltraStar and a
+pipeline run with stubbed ML steps; they need FFmpeg but no GPU or network.

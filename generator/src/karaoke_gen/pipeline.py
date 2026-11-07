@@ -134,6 +134,18 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
             return False
         return all(x.exists() for x in paths)
 
+    def rerun(step: str) -> None:
+        """Mark a step as redone and delete what every later step built from
+        its old output, before the step replaces it. A run that fails after
+        this point then cannot resume with a mix of old and new files."""
+        redone.add(step)
+        for later in _downstream(step, upstream):
+            for name in STEP_OUTPUTS[later]:
+                path = song_dir / name
+                if path.is_file():
+                    log.info("invalidating %s (depends on %s)", name, step)
+                    path.unlink()
+
     # 3. Decode. A different recording under the same artist and title must
     # not reuse the old stems, so the cache remembers which source it came from.
     original_wav = cache / "original.wav"
@@ -151,8 +163,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         p.step("decode", cached=True)
     else:
         p.step("decode", "FFmpeg to 44.1 kHz WAV")
+        rerun("decode")
         media.to_wav(src, original_wav)
-        redone.add("decode")
     if previous != fingerprint:
         source_file.write_text(json.dumps(fingerprint), encoding="utf-8")
     duration_s = media.duration_s(original_wav)
@@ -164,8 +176,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         p.step("separate", cached=True)
     else:
         p.step("separate", opt.separation_model or "default model")
+        rerun("separate")
         separate.separate(original_wav, cache, opt.separation_model)
-        redone.add("separate")
 
     # 5. Pitch
     pitch_file = cache / "vocals_pitch.f32"
@@ -174,9 +186,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         curve = pitch.load(pitch_file)
     else:
         p.step("pitch", opt.pitch_method)
+        rerun("pitch")
         curve = pitch.extract(vocals_wav, opt.device, opt.pitch_method)
         pitch.save(curve, pitch_file)
-        redone.add("pitch")
 
     # 6. Lyrics
     p.step("lyrics")
@@ -294,6 +306,29 @@ GENERATED_FILES = ("song.json", "song.txt", "original.ogg", "instrumental.ogg", 
                    "background.ogv", "cover.jpg")
 GENERATED_CACHE_FILES = ("original.wav", "vocals.wav", "instrumental.wav", "vocals_pitch.f32",
                          "lyrics.json", "alignment.json", "import.log")
+
+
+# Outputs of each cached step, relative to the song folder.
+STEP_OUTPUTS = {
+    "decode": (".cache/original.wav",),
+    "separate": (".cache/vocals.wav", ".cache/instrumental.wav"),
+    "pitch": (".cache/vocals_pitch.f32",),
+    "align": (".cache/alignment.json",),
+    "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg", "background.ogv"),
+}
+
+
+def _downstream(step: str, upstream: dict[str, set[str]]) -> set[str]:
+    """Every step that, directly or not, consumes `step`'s output."""
+    out: set[str] = set()
+    todo = [step]
+    while todo:
+        cur = todo.pop()
+        for later, deps in upstream.items():
+            if cur in deps and later not in out:
+                out.add(later)
+                todo.append(later)
+    return out
 
 
 def _installed(module: str) -> bool:

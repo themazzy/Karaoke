@@ -180,15 +180,18 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         separate.separate(original_wav, cache, opt.separation_model, device=_device(opt))
 
     # 5. Pitch
-    pitch_file = cache / "vocals_pitch.f32"
-    if cached("pitch", pitch_file):
+    pitch_file, pitch_meta = cache / "vocals_pitch.f32", cache / "vocals_pitch.json"
+    pitch_method = pitch.resolve_method(opt.pitch_method)
+    if cached("pitch", pitch_file) and _stored_method(pitch_meta) == pitch_method:
         p.step("pitch", cached=True)
         curve = pitch.load(pitch_file)
     else:
-        p.step("pitch", opt.pitch_method)
+        p.step("pitch", pitch_method)
         rerun("pitch")
-        curve = pitch.extract(vocals_wav, opt.device, opt.pitch_method)
+        pitch_meta.unlink(missing_ok=True)
+        curve = pitch.extract(vocals_wav, opt.device, pitch_method)
         pitch.save(curve, pitch_file)
+        pitch_meta.write_text(json.dumps({"method": pitch_method}), encoding="utf-8")
 
     # 6. Lyrics
     p.step("lyrics")
@@ -305,14 +308,14 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 GENERATED_FILES = ("song.json", "song.txt", "original.ogg", "instrumental.ogg", "vocals.ogg",
                    "background.ogv", "cover.jpg")
 GENERATED_CACHE_FILES = ("original.wav", "vocals.wav", "instrumental.wav", "vocals_pitch.f32",
-                         "lyrics.json", "alignment.json", "import.log")
+                         "vocals_pitch.json", "lyrics.json", "alignment.json", "import.log")
 
 
 # Outputs of each cached step, relative to the song folder.
 STEP_OUTPUTS = {
     "decode": (".cache/original.wav",),
     "separate": (".cache/vocals.wav", ".cache/instrumental.wav"),
-    "pitch": (".cache/vocals_pitch.f32",),
+    "pitch": (".cache/vocals_pitch.f32", ".cache/vocals_pitch.json"),
     "align": (".cache/alignment.json",),
     "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg", "background.ogv"),
 }
@@ -329,6 +332,13 @@ def _downstream(step: str, upstream: dict[str, set[str]]) -> set[str]:
                 out.add(later)
                 todo.append(later)
     return out
+
+
+def _stored_method(meta: Path) -> str | None:
+    try:
+        return json.loads(meta.read_text(encoding="utf-8")).get("method")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _installed(module: str) -> bool:

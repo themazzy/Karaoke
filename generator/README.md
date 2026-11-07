@@ -44,7 +44,7 @@ language); later imports reuse them.
 | metadata | tinytag, yt-dlp info | artist, title, album, cover |
 | decode | FFmpeg | `.cache/original.wav` |
 | separate | audio-separator, BS-RoFormer (GPU) or MDX-Net (CPU) | `.cache/vocals.wav`, `.cache/instrumental.wav` |
-| pitch | torchcrepe (full, Viterbi), pYIN fallback | `.cache/vocals_pitch.f32` |
+| pitch | torchcrepe (full, Viterbi), pYIN fallback | `.cache/vocals_pitch.f32`, `vocals_pitch.json` |
 | lyrics | see below | `.cache/lyrics.json` |
 | align | WhisperX wav2vec2, voicing fallback | `.cache/alignment.json` |
 | chart | `notes.py` | `song.json`, `song.txt` (UltraStar) |

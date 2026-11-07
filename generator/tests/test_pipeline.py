@@ -354,3 +354,22 @@ def test_cached_stems_are_redone_for_another_model(tmp_path, stub_ml, monkeypatc
     assert models == []
     assert cli.main(["import", str(src), "--model", "other.onnx", *args]) == 0
     assert models == ["other.onnx"]
+
+
+def test_old_caches_without_method_files_are_kept(tmp_path, stub_ml, monkeypatch, capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y", "--aligner", "voicing"]
+    assert cli.main(["import", str(src), *args]) == 0
+    cache = tmp_path / "S" / "X - Y" / ".cache"
+    (cache / "stems.json").unlink()
+    (cache / "vocals_pitch.json").unlink()
+    calls = []
+    monkeypatch.setattr(separate, "separate", lambda *a, **k: calls.append("sep"))
+    monkeypatch.setattr(pitch, "extract", lambda *a, **k: calls.append("pitch"))
+    capsys.readouterr()
+    assert cli.main(["import", str(src), *args]) == 0
+    assert calls == [] and (cache / "stems.json").exists()

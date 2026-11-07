@@ -65,7 +65,9 @@ def _frame_rms(audio: np.ndarray, hop: int, n: int) -> np.ndarray:
 def save(curve: PitchCurve, path: Path) -> None:
     """Raw float32 pairs (hz, confidence) per hop; the game reads this to draw
     the original singer's line."""
-    np.stack([curve.hz, curve.confidence], axis=1).astype("<f4").tofile(path)
+    tmp = path.with_name(path.name + ".part")
+    np.stack([curve.hz, curve.confidence], axis=1).astype("<f4").tofile(tmp)
+    tmp.replace(path)
 
 
 def load(path: Path, hop_ms: float = HOP_MS) -> PitchCurve:

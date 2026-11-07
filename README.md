@@ -1,0 +1,28 @@
+# Karaoke
+
+A personal, open source karaoke game for the PC, played on a TV through Moonlight, with Android phones as microphones.
+
+Import any song (a local file or a YouTube link), and the generator builds a playable "map": separated vocals and backing track, syllable-timed lyrics and a note chart.
+
+## Repository layout
+
+| Folder | What | Stack |
+| --- | --- | --- |
+| `generator/` | Offline song import: download, separation, pitch, lyrics, chart | Python 3.11+, PyTorch (CUDA) |
+| `game/` | The karaoke game | Godot 4.7, GDScript |
+| `core/` | Shared C++ library `karaoke_core`: pitch detection, UDP protocol | C++17, GDExtension + JNI |
+| `android/` | Phone-as-microphone app | Kotlin, Oboe |
+| `docs/` | Map format and protocol specs | |
+
+## Milestones
+
+1. **M1 Generator CLI**: audio or YouTube link to `song.json`
+2. **M2 Playable game**: playback, note highway, scoring with a local mic
+3. **M3 Phone as mic**: Android app, UDP pitch stream, latency calibration
+4. **M4 Import in game**: import screen, chart editor, library
+5. **M5 Party features**: up to 4 singers, duets, difficulty
+6. **M6 Release 1.0**
+
+## License
+
+MIT. Songs, lyrics and videos you import are your own and are never part of this repository.

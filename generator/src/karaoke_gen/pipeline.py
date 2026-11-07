@@ -172,12 +172,16 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # 4. Separate
     vocals_wav, inst_wav = cache / "vocals.wav", cache / "instrumental.wav"
-    if cached("separate", vocals_wav, inst_wav):
+    stems_meta = cache / "stems.json"
+    sep_model = separate.resolve_model(opt.separation_model, _device(opt))
+    if cached("separate", vocals_wav, inst_wav) and _stored_method(stems_meta) == sep_model:
         p.step("separate", cached=True)
     else:
-        p.step("separate", opt.separation_model or "default model")
+        p.step("separate", sep_model)
         rerun("separate")
-        separate.separate(original_wav, cache, opt.separation_model, device=_device(opt))
+        stems_meta.unlink(missing_ok=True)
+        separate.separate(original_wav, cache, sep_model, device=_device(opt))
+        stems_meta.write_text(json.dumps({"method": sep_model}), encoding="utf-8")
 
     # 5. Pitch
     pitch_file, pitch_meta = cache / "vocals_pitch.f32", cache / "vocals_pitch.json"
@@ -308,13 +312,14 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 GENERATED_FILES = ("song.json", "song.txt", "original.ogg", "instrumental.ogg", "vocals.ogg",
                    "background.ogv", "cover.jpg")
 GENERATED_CACHE_FILES = ("original.wav", "vocals.wav", "instrumental.wav", "vocals_pitch.f32",
-                         "vocals_pitch.json", "lyrics.json", "alignment.json", "import.log")
+                         "vocals_pitch.json", "stems.json", "lyrics.json", "alignment.json",
+                         "import.log")
 
 
 # Outputs of each cached step, relative to the song folder.
 STEP_OUTPUTS = {
     "decode": (".cache/original.wav",),
-    "separate": (".cache/vocals.wav", ".cache/instrumental.wav"),
+    "separate": (".cache/vocals.wav", ".cache/instrumental.wav", ".cache/stems.json"),
     "pitch": (".cache/vocals_pitch.f32", ".cache/vocals_pitch.json"),
     "align": (".cache/alignment.json",),
     "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg", "background.ogv"),

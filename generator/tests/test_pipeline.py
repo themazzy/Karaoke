@@ -334,3 +334,22 @@ def test_cached_pitch_is_redone_for_another_detector(tmp_path, stub_ml, monkeypa
     assert calls == []
     assert cli.main(["import", str(src), "--pitch", "crepe", *args]) == 0
     assert calls == ["crepe"]
+
+
+def test_cached_stems_are_redone_for_another_model(tmp_path, stub_ml, monkeypatch, capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y", "--aligner", "voicing", "--device", "cpu"]
+    assert cli.main(["import", str(src), *args]) == 0
+    good = separate.separate
+    models = []
+    monkeypatch.setattr(separate, "separate",
+                        lambda wav, out, model=None, **k: models.append(model) or good(wav, out))
+    capsys.readouterr()
+    assert cli.main(["import", str(src), *args]) == 0
+    assert models == []
+    assert cli.main(["import", str(src), "--model", "other.onnx", *args]) == 0
+    assert models == ["other.onnx"]

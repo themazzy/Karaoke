@@ -125,7 +125,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # A redone step invalidates every step that consumes its output.
     upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
-                "encode": {"decode", "separate"}}
+                "encode": {"decode", "separate"}, "video": {"decode"}}
     redone: set[str] = set()
     force = set(opt.force)
 
@@ -174,7 +174,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     vocals_wav, inst_wav = cache / "vocals.wav", cache / "instrumental.wav"
     stems_meta = cache / "stems.json"
     sep_model = separate.resolve_model(opt.separation_model, _device(opt))
-    if cached("separate", vocals_wav, inst_wav) and _stored_method(stems_meta) == sep_model:
+    if cached("separate", vocals_wav, inst_wav) and _method_ok(
+            stems_meta, sep_model, legacy_ok=opt.separation_model is None):
         p.step("separate", cached=True)
     else:
         p.step("separate", sep_model)
@@ -186,7 +187,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     # 5. Pitch
     pitch_file, pitch_meta = cache / "vocals_pitch.f32", cache / "vocals_pitch.json"
     pitch_method = pitch.resolve_method(opt.pitch_method)
-    if cached("pitch", pitch_file) and _stored_method(pitch_meta) == pitch_method:
+    if cached("pitch", pitch_file) and _method_ok(
+            pitch_meta, pitch_method, legacy_ok=opt.pitch_method == "auto"):
         p.step("pitch", cached=True)
         curve = pitch.load(pitch_file)
     else:
@@ -271,7 +273,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     video = None
     if with_video:
         ogv = song_dir / "background.ogv"
-        if not cached("encode", ogv):
+        # The video depends only on the source, so redoing the stems does not
+        # repeat this slow (single-threaded Theora) encode.
+        if "encode" in force or not cached("video", ogv):
             media.to_theora(src, ogv)
         video = {"file": ogv.name, "offset_ms": 0}
     cover = song_dir / "cover.jpg"
@@ -322,7 +326,8 @@ STEP_OUTPUTS = {
     "separate": (".cache/vocals.wav", ".cache/instrumental.wav", ".cache/stems.json"),
     "pitch": (".cache/vocals_pitch.f32", ".cache/vocals_pitch.json"),
     "align": (".cache/alignment.json",),
-    "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg", "background.ogv"),
+    "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg"),
+    "video": ("background.ogv",),
 }
 
 
@@ -344,6 +349,17 @@ def _stored_method(meta: Path) -> str | None:
         return json.loads(meta.read_text(encoding="utf-8")).get("method")
     except (OSError, ValueError, AttributeError):
         return None
+
+
+def _method_ok(meta: Path, wanted: str, legacy_ok: bool) -> bool:
+    """Whether a cached step was made by `wanted`. Caches from before the method
+    was recorded are accepted for a default request (and stamped), so updating
+    the generator does not redo every finished import."""
+    stored = _stored_method(meta)
+    if stored is None and legacy_ok:
+        meta.write_text(json.dumps({"method": wanted}), encoding="utf-8")
+        return True
+    return stored == wanted
 
 
 def _installed(module: str) -> bool:

@@ -373,3 +373,20 @@ def test_old_caches_without_method_files_are_kept(tmp_path, stub_ml, monkeypatch
     capsys.readouterr()
     assert cli.main(["import", str(src), *args]) == 0
     assert calls == [] and (cache / "stems.json").exists()
+
+
+def test_explicit_language_ignores_other_subtitles(tmp_path):
+    from karaoke_gen.pipeline import ImportOptions, find_lyrics
+    from karaoke_gen.progress import Progress
+    from karaoke_gen.youtube import Download
+
+    vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nalpha beta\n"
+    en = tmp_path / "source.en.vtt"
+    en.write_text(vtt, encoding="utf-8")
+    yt = Download(media=tmp_path / "source.mkv", info={}, subtitles={"en": en},
+                  manual_subtitle_langs={"en"})
+    src = tmp_path / "source.mkv"
+    opt = ImportOptions(source="https://youtu.be/x", out_dir=tmp_path, offline=True, lang="de")
+    assert find_lyrics(opt, src, {}, yt, 60.0, Progress()) is None
+    opt.lang = None
+    assert find_lyrics(opt, src, {}, yt, 60.0, Progress()).source == "youtube-subs:en:manual"

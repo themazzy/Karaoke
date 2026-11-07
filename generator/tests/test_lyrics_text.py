@@ -48,3 +48,10 @@ def test_srt():
 def test_looks_czech():
     assert looks_czech("Hvězdo moje")
     assert not looks_czech("Hello darkness")
+
+
+def test_multiline_cue_keeps_every_row():
+    srt = "1\n00:00:01,000 --> 00:00:03,000\nFirst sung row\nSecond sung row\n"
+    lines = parse_subtitles(srt)
+    assert [x.text for x in lines] == ["First sung row", "Second sung row"]
+    assert (lines[0].start_ms, lines[1].end_ms) == (1000, 3000)

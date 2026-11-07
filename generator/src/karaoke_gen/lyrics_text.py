@@ -102,14 +102,16 @@ def parse_subtitles(text: str) -> list[LyricLine]:
             body = [b for b in body if b and not re.fullmatch(r"[\[(♪].*[\])♪]", b)]
             if not body:
                 break
-            # Rolling auto-captions: the last row is the newest text.
-            cue_text = body[-1]
-            if lines and lines[-1].text == cue_text:
-                lines[-1].end_ms = end
-            elif lines and len(body) > 1 and lines[-1].text == body[0]:
-                lines.append(LyricLine(cue_text, start, end))
-            else:
-                lines.append(LyricLine(cue_text, start, end))
+            # Rolling auto-captions repeat rows already shown; keep only new rows.
+            recent = {x.text for x in lines[-len(body):]} if lines else set()
+            new_rows = [b for b in body if b not in recent]
+            if not new_rows:
+                lines[-1].end_ms = max(lines[-1].end_ms or end, end)
+                break
+            # Several new rows in one cue: one lyric line each, sharing the cue time.
+            step = (end - start) / len(new_rows)
+            for k, row in enumerate(new_rows):
+                lines.append(LyricLine(row, int(start + k * step), int(start + (k + 1) * step)))
             break
     return lines
 

@@ -68,6 +68,15 @@ def test_import_local_file_with_sidecar_lrc(tmp_path, stub_ml, capsys):
     cached = {e["step"] for e in steps if e["event"] == "step" and e["cached"]}
     assert {"decode", "separate", "pitch", "align"} <= cached
 
+    # Redoing separation must redo everything that depends on the stems.
+    capsys.readouterr()
+    cli.main(["import", str(src), "--out", str(out), "--aligner", "voicing", "--offline",
+              "--json", "--force", "separate"])
+    steps = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    cached = {e["step"] for e in steps if e["event"] == "step" and e["cached"]}
+    assert "decode" in cached
+    assert not {"separate", "pitch", "align"} & cached
+
 
 def test_import_video_makes_theora_background(tmp_path, stub_ml, capsys):
     src = tmp_path / "clip.mkv"

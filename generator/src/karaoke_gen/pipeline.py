@@ -119,8 +119,15 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         yt.subtitles = {k: cache / v.name for k, v in yt.subtitles.items()}
     p.info(f"{artist} - {title}", artist=artist, title=title)
 
+    # A redone step invalidates every step that consumes its output.
+    upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
+                "encode": {"decode", "separate"}}
+    redone: set[str] = set()
+
     def cached(step: str, *paths: Path) -> bool:
-        return step not in opt.force and all(x.exists() for x in paths)
+        if step in opt.force or upstream.get(step, set()) & redone:
+            return False
+        return all(x.exists() for x in paths)
 
     # 3. Decode
     original_wav = cache / "original.wav"
@@ -129,6 +136,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     else:
         p.step("decode", "FFmpeg to 44.1 kHz WAV")
         media.to_wav(src, original_wav)
+        redone.add("decode")
     duration_s = media.duration_s(original_wav)
 
     # 4. Separate
@@ -138,6 +146,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     else:
         p.step("separate", opt.separation_model or "default model")
         separate.separate(original_wav, cache, opt.separation_model)
+        redone.add("separate")
 
     # 5. Pitch
     pitch_file = cache / "vocals_pitch.f32"
@@ -148,6 +157,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         p.step("pitch", opt.pitch_method)
         curve = pitch.extract(vocals_wav, opt.device, opt.pitch_method)
         pitch.save(curve, pitch_file)
+        redone.add("pitch")
 
     # 6. Lyrics
     p.step("lyrics")

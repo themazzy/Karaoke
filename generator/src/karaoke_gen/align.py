@@ -130,10 +130,12 @@ def align_whisperx(
     for i, line in enumerate(lines):
         if line.start_ms is not None:
             start = line.start_ms / 1000
+            # Bound by the line's own end, the next line and the audio length.
+            end = min(dur, start + 8)
+            if line.end_ms is not None:
+                end = min(end, line.end_ms / 1000)
             if i + 1 < len(lines) and lines[i + 1].start_ms is not None:
-                end = lines[i + 1].start_ms / 1000  # type: ignore[operator]
-            else:
-                end = min(dur, start + 8)
+                end = min(end, lines[i + 1].start_ms / 1000)  # type: ignore[operator]
         else:
             start, end = dur * i / len(lines), dur * (i + 1) / len(lines)
         segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})

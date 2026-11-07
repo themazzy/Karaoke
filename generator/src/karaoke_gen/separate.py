@@ -21,6 +21,12 @@ def gpu_available() -> bool:
         return False
 
 
+def resolve_model(model: str | None = None, device: str | None = None) -> str:
+    """The model `separate` will load for these arguments."""
+    use_gpu = gpu_available() if device is None else device.startswith("cuda")
+    return model or (DEFAULT_MODEL if use_gpu else CPU_MODEL)
+
+
 def separate(wav: Path, outdir: Path, model: str | None = None,
              model_dir: Path | None = None, device: str | None = None) -> tuple[Path, Path]:
     """Return (vocals, instrumental) WAV paths. `device` "cpu" keeps separation
@@ -28,7 +34,7 @@ def separate(wav: Path, outdir: Path, model: str | None = None,
     from audio_separator.separator import Separator
 
     use_gpu = gpu_available() if device is None else device.startswith("cuda")
-    model = model or (DEFAULT_MODEL if use_gpu else CPU_MODEL)
+    model = resolve_model(model, device)
     kwargs = {"output_dir": str(outdir), "output_format": "WAV"}
     if model_dir:
         kwargs["model_file_dir"] = str(model_dir)

@@ -101,3 +101,13 @@ def test_whisperx_untimed_windows_follow_the_vocals(monkeypatch):
     (s0, e0), (s1, e1) = [(s["start"], s["end"]) for s in seen]
     assert s0 <= 10.0 and e0 >= 12.0 and e0 < 20.0
     assert s1 <= 20.0 and e1 >= 22.0 and s1 > 12.0
+
+
+def test_syllable_before_a_pause_ends_with_its_voiced_run():
+    curve = make_curve([(1000, 2000, 60), (10000, 11000, 62)], 12000)
+    timed = align_by_voicing([LyricLine("la la", 0, 12000)], curve, "en")
+    first, second = timed[0].syllables
+    assert first.start_ms == 1000 and first.end_ms <= 2100
+    assert second.start_ms == 10000 and second.end_ms == 11000
+    untimed = align_by_voicing([LyricLine("la la")], curve, "en")
+    assert untimed[0].syllables[0].end_ms <= 2100

@@ -323,9 +323,8 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
     for f in candidates:
         if f and f.exists():
             text = f.read_text(encoding="utf-8", errors="replace")
-            lines = parse_lrc(text) if f.suffix.lower() == ".lrc" else parse_plain(text)
-            if not lines and f.suffix.lower() == ".txt":
-                lines = parse_lrc(text)
+            # Timestamped lyrics win whatever the extension; plain text otherwise.
+            lines = parse_lrc(text) or parse_plain(text)
             if lines:
                 return LyricsChoice(lines, f"file:{f.name}")
     # c) embedded tags

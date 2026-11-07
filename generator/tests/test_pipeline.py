@@ -173,3 +173,14 @@ def test_failed_decode_leaves_no_cached_file(tmp_path, monkeypatch):
         media.to_wav(src, dst)
     assert not dst.exists()
     assert not list(tmp_path.glob("*.part.*"))
+
+
+def test_timestamped_txt_sidecar_keeps_timing(tmp_path):
+    from karaoke_gen.pipeline import ImportOptions, find_lyrics
+    from karaoke_gen.progress import Progress
+
+    src = tmp_path / "song.flac"
+    src.with_suffix(".txt").write_text("[00:10.00]Hello world\n", encoding="utf-8")
+    choice = find_lyrics(ImportOptions(source=str(src), out_dir=tmp_path, offline=True),
+                         src, {}, None, 60.0, Progress())
+    assert [(x.start_ms, x.text) for x in choice.lines] == [(10000, "Hello world")]

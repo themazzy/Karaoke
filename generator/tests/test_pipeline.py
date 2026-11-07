@@ -390,3 +390,40 @@ def test_explicit_language_ignores_other_subtitles(tmp_path):
     assert find_lyrics(opt, src, {}, yt, 60.0, Progress()) is None
     opt.lang = None
     assert find_lyrics(opt, src, {}, yt, 60.0, Progress()).source == "youtube-subs:en:manual"
+
+
+def test_failed_forced_separation_is_retried(tmp_path, stub_ml, monkeypatch, capsys):
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y", "--aligner", "voicing"]
+    assert cli.main(["import", str(src), *args]) == 0
+    good = separate.separate
+
+    def boom(*a, **k):
+        raise RuntimeError("separation failed")
+
+    monkeypatch.setattr(separate, "separate", boom)
+    assert cli.main(["import", str(src), "--force", "separate", *args]) != 0
+    calls = []
+    monkeypatch.setattr(separate, "separate",
+                        lambda *a, **k: calls.append(1) or good(a[0], a[1]))
+    capsys.readouterr()
+    assert cli.main(["import", str(src), *args]) == 0
+    assert calls == [1]
+
+
+def test_subtitle_language_picks_the_alignment_language(tmp_path):
+    from karaoke_gen.pipeline import ImportOptions, find_lyrics
+    from karaoke_gen.progress import Progress
+    from karaoke_gen.youtube import Download
+
+    cs = tmp_path / "source.cs.vtt"
+    cs.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nTak pojd sem\n", encoding="utf-8")
+    yt = Download(media=tmp_path / "source.mkv", info={}, subtitles={"cs": cs},
+                  manual_subtitle_langs={"cs"})
+    opt = ImportOptions(source="https://youtu.be/x", out_dir=tmp_path, offline=True)
+    choice = find_lyrics(opt, tmp_path / "source.mkv", {}, yt, 60.0, Progress())
+    assert choice.language == "cs"

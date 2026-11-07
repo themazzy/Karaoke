@@ -30,6 +30,7 @@ def _frac_to_ms(frac: str | None) -> int:
 def parse_lrc(text: str) -> list[LyricLine]:
     """Parse an LRC file into timed lines, sorted by time. Empty lines are kept
     as line ends (they close the previous line) but are not returned."""
+    text = text.lstrip("\ufeff")
     offset = 0
     stamped: list[tuple[int, str]] = []
     for raw in text.splitlines():
@@ -67,7 +68,7 @@ def parse_lrc(text: str) -> list[LyricLine]:
 def parse_plain(text: str) -> list[LyricLine]:
     """Plain lyrics: one line per sung line; blank lines and [Chorus]-style labels dropped."""
     out = []
-    for raw in text.splitlines():
+    for raw in text.lstrip("\ufeff").splitlines():
         s = raw.strip()
         if not s or re.fullmatch(r"[\[(].*[\])]", s):
             continue
@@ -89,7 +90,7 @@ def parse_subtitles(text: str) -> list[LyricLine]:
     """Parse WebVTT or SRT. YouTube auto-captions repeat each phrase across
     rolling cues; consecutive duplicates are merged."""
     lines: list[LyricLine] = []
-    blocks = re.split(r"\n\s*\n", text.replace("\r\n", "\n"))
+    blocks = re.split(r"\n\s*\n", text.lstrip("\ufeff").replace("\r\n", "\n"))
     for block in blocks:
         rows = [r for r in block.strip().split("\n") if r.strip()]
         for i, row in enumerate(rows):

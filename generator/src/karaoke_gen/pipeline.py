@@ -177,7 +177,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     else:
         p.step("separate", opt.separation_model or "default model")
         rerun("separate")
-        separate.separate(original_wav, cache, opt.separation_model)
+        separate.separate(original_wav, cache, opt.separation_model, device=_device(opt))
 
     # 5. Pitch
     pitch_file = cache / "vocals_pitch.f32"
@@ -371,7 +371,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
         candidates += [src.with_suffix(".lrc"), src.with_suffix(".txt")]
     for f in candidates:
         if f and f.exists():
-            text = f.read_text(encoding="utf-8", errors="replace")
+            text = f.read_text(encoding="utf-8-sig", errors="replace")
             # Timestamped lyrics win whatever the extension; plain text otherwise.
             lines = parse_lrc(text) or parse_plain(text)
             if lines:
@@ -400,7 +400,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
         order = sorted(yt.subtitles, key=lambda k: (k not in yt.manual_subtitle_langs,
                                                     k != (opt.lang or "cs"), k != "en"))
         for lang in order:
-            lines = parse_subtitles(yt.subtitles[lang].read_text(encoding="utf-8"))
+            lines = parse_subtitles(yt.subtitles[lang].read_text(encoding="utf-8-sig"))
             if lines:
                 kind = "manual" if lang in yt.manual_subtitle_langs else "auto"
                 return LyricsChoice(lines, f"youtube-subs:{lang}:{kind}")

@@ -24,7 +24,7 @@ def _tone(path, video=False):
 
 @pytest.fixture
 def stub_ml(monkeypatch):
-    def fake_separate(wav, outdir, model=None, model_dir=None):
+    def fake_separate(wav, outdir, model=None, model_dir=None, device=None):
         shutil.copy(wav, outdir / "vocals.wav")
         shutil.copy(wav, outdir / "instrumental.wav")
         return outdir / "vocals.wav", outdir / "instrumental.wav"
@@ -238,3 +238,47 @@ def test_failed_forced_rerun_does_not_leave_stale_downstream(tmp_path, stub_ml, 
     capsys.readouterr()
     assert cli.main(["import", str(src), *args]) == 0
     assert calls == [1]
+
+
+def test_bom_lrc_keeps_first_line(tmp_path):
+    from karaoke_gen.pipeline import ImportOptions, find_lyrics
+    from karaoke_gen.progress import Progress
+
+    src = tmp_path / "song.flac"
+    src.with_suffix(".lrc").write_bytes(
+        "[00:01.00]First line\n[00:03.00]Second line\n".encode("utf-8-sig"))
+    choice = find_lyrics(ImportOptions(source=str(src), out_dir=tmp_path, offline=True),
+                         src, {}, None, 60.0, Progress())
+    assert [(x.start_ms, x.text) for x in choice.lines] == [(1000, "First line"),
+                                                             (3000, "Second line")]
+
+
+def test_cpu_device_keeps_separation_off_the_gpu(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    seen = {}
+
+    class FakeSeparator:
+        def __init__(self, **kw):
+            self.torch_device, self.onnx_execution_provider = "cuda", ["CUDAExecutionProvider"]
+
+        def load_model(self, model_filename):
+            seen["model"] = model_filename
+            seen["devices"] = (str(self.torch_device), self.onnx_execution_provider)
+
+        def separate(self, wav):
+            for n in ("x_(Vocals).wav", "x_(Instrumental).wav"):
+                (tmp_path / n).write_bytes(b"")
+            return ["x_(Vocals).wav", "x_(Instrumental).wav"]
+
+    mod = types.ModuleType("audio_separator.separator")
+    mod.Separator = FakeSeparator
+    monkeypatch.setitem(sys.modules, "audio_separator", types.ModuleType("audio_separator"))
+    monkeypatch.setitem(sys.modules, "audio_separator.separator", mod)
+    fake_torch = types.SimpleNamespace(device=lambda name: name,
+                                       cuda=types.SimpleNamespace(is_available=lambda: True))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    separate.separate(tmp_path / "in.wav", tmp_path, device="cpu")
+    assert seen["model"] == separate.CPU_MODEL
+    assert seen["devices"] == ("cpu", ["CPUExecutionProvider"])

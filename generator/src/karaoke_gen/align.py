@@ -87,9 +87,17 @@ def _spread_untimed(split, voiced, hop) -> dict[int, list[TimedSyllable]]:
     frames = voiced_idx[pos]
     by_line: dict[int, list[TimedSyllable]] = {}
     for k, (li, s) in enumerate(flat):
-        t0, t1 = int(frames[k] * hop), int(frames[k + 1] * hop)
+        t0 = int(frames[k] * hop)
+        t1 = _voiced_end(voiced_idx, pos, k, 0, hop)
         by_line.setdefault(li, []).append(TimedSyllable(s, t0, max(t1, t0 + int(hop))))
     return by_line
+
+
+def _voiced_end(idx: np.ndarray, pos: np.ndarray, i: int, offset: int, hop: float) -> int:
+    """End (ms) of syllable i, whose voiced frames are idx[pos[i]:pos[i + 1]]:
+    one frame past its last voiced frame. Pauses between syllables stay empty."""
+    last = max(int(pos[i]), int(pos[i + 1]) - 1)
+    return int((offset + idx[last] + 1) * hop)
 
 
 def _guess_windows(
@@ -146,7 +154,10 @@ def _spread(words, voiced, hop, start_ms, end_ms) -> TimedLine:
         edges[0], edges[-1] = lo, hi
         out = []
         for i, s in enumerate(sylls):
-            t0, t1 = int(edges[i]), int(edges[i + 1])
+            t0 = int(edges[i])
+            # End on the syllable's own last voiced frame, so a pause before the
+            # next syllable stays a rest instead of stretching this note.
+            t1 = int(edges[-1]) if i == len(sylls) - 1 else _voiced_end(idx, pos, i, a, hop)
             out.append(TimedSyllable(s, t0, max(t1, t0 + int(hop))))
         return TimedLine(out)
     return TimedLine(_split_span(sylls, int(start_ms), int(end_ms * 0.95 + start_ms * 0.05)))

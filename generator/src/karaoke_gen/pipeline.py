@@ -145,7 +145,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         force |= {"decode", "separate", "pitch", "align", "encode"}
         # Delete the old recording's outputs before recording the new source,
         # so an interrupted run can never resume with stale stems.
-        _clear_outputs(song_dir, keep={x.name for x in cache.glob("source.*")} - {"source.json"})
+        _clear_outputs(song_dir)
     if cached("decode", original_wav):
         p.step("decode", cached=True)
     else:
@@ -282,9 +282,19 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     return song_dir
 
 
-def _clear_outputs(song_dir: Path, keep: set[str]) -> None:
-    for path in [*song_dir.glob("*"), *(song_dir / ".cache").glob("*")]:
-        if path.is_file() and path.name not in keep:
+# Files the generator writes; nothing else in a song folder is ever deleted.
+GENERATED_FILES = ("song.json", "song.txt", "original.ogg", "instrumental.ogg", "vocals.ogg",
+                   "background.ogv", "cover.jpg")
+GENERATED_CACHE_FILES = ("original.wav", "vocals.wav", "instrumental.wav", "vocals_pitch.f32",
+                         "lyrics.json", "alignment.json", "import.log")
+
+
+def _clear_outputs(song_dir: Path) -> None:
+    """Remove a previous recording's generated outputs, leaving user files alone."""
+    cache = song_dir / ".cache"
+    for path in [*(song_dir / n for n in GENERATED_FILES),
+                 *(cache / n for n in GENERATED_CACHE_FILES)]:
+        if path.is_file():
             path.unlink()
 
 

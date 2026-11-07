@@ -136,6 +136,8 @@ def test_interrupted_reimport_never_reuses_old_stems(tmp_path, stub_ml, monkeypa
     args = ["--out", str(out), "--offline", "--aligner", "voicing", "--json",
             "--lyrics", str(lrc), "--artist", "X", "--title", "Y"]
     assert cli.main(["import", str(a), *args]) == 0
+    user_file = out / "X - Y" / "custom.lrc"
+    user_file.write_text("[00:01.00]mine\n", encoding="utf-8")
 
     real = separate.separate
 
@@ -145,6 +147,7 @@ def test_interrupted_reimport_never_reuses_old_stems(tmp_path, stub_ml, monkeypa
     monkeypatch.setattr(separate, "separate", fail)
     assert cli.main(["import", str(b), *args]) == 1
     assert not (out / "X - Y" / ".cache" / "vocals.wav").exists()
+    assert user_file.exists()  # only generated files are removed
 
     calls = []
     monkeypatch.setattr(separate, "separate", lambda *a, **k: calls.append(1) or real(*a, **k))

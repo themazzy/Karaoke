@@ -28,42 +28,79 @@ def is_url(source: str) -> bool:
 
 
 def _ytdlp_cmd() -> list[str]:
+    """Prefer the yt-dlp installed with karaoke-gen (it has the extras we pin),
+    then one on PATH."""
+    try:
+        import yt_dlp  # noqa: F401
+
+        return [sys.executable, "-m", "yt_dlp"]
+    except ImportError:
+        pass
     exe = shutil.which("yt-dlp")
     if exe:
         return [exe]
-    try:
-        import yt_dlp  # noqa: F401
-    except ImportError as e:
-        raise RuntimeError("yt-dlp is not installed: pip install 'karaoke-gen[youtube]'") from e
-    return [sys.executable, "-m", "yt_dlp"]
+    raise RuntimeError("yt-dlp is not installed: pip install 'karaoke-gen[youtube]'")
+
+
+def _check_js_runtime() -> None:
+    """YouTube needs a JavaScript challenge solver: the yt-dlp-ejs scripts (part
+    of yt-dlp[default]) run in Deno or Node."""
+    if not (shutil.which("deno") or shutil.which("node")):
+        log.warning("no Deno or Node found: YouTube downloads may fail or miss formats")
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    log.debug("run: %s", shlex.join(cmd))
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+    log.debug("yt-dlp stdout:\n%s", proc.stdout.strip()[-4000:])
+    if proc.stderr.strip():
+        log.debug("yt-dlp stderr:\n%s", proc.stderr.strip()[-4000:])
+    return proc
+
+
+def _sub_langs(langs: tuple[str, ...]) -> str:
+    """Exact tracks only: the language, its regional variants and the original
+    of auto captions. A loose `cs.*` also matches dozens of machine translations
+    (e.g. cs-zh-Hant), which gets the download rate-limited (HTTP 429)."""
+    out = []
+    for lang in langs:
+        out += [lang, f"{lang}-orig", f"{lang}-[A-Z][A-Z]"]
+    return ",".join(out)
 
 
 def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
              max_height: int = 1080) -> Download:
     workdir.mkdir(parents=True, exist_ok=True)
-    sub_langs = ",".join(f"{lang}.*" for lang in langs) + "," + ",".join(langs)
-    cmd = _ytdlp_cmd() + [
-        "--no-playlist", "--no-progress",
+    _check_js_runtime()
+    base = _ytdlp_cmd() + ["--no-playlist", "--no-progress"]
+    out_tpl = str(workdir / "source.%(ext)s")
+    proc = _run(base + [
         "-f", f"bv*[height<={max_height}]+ba/b",
         "--merge-output-format", "mkv",
         "--write-info-json",
-        "--write-subs", "--write-auto-subs", "--sub-langs", sub_langs, "--sub-format", "vtt",
-        "-o", str(workdir / "source.%(ext)s"),
+        "-o", out_tpl,
         url,
-    ]
-    log.debug("run: %s", shlex.join(cmd))
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    log.debug("yt-dlp stdout:\n%s", proc.stdout.strip()[-4000:])
-    if proc.stderr.strip():
-        log.debug("yt-dlp stderr:\n%s", proc.stderr.strip()[-4000:])
+    ])
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-6:])
-        raise RuntimeError(f"yt-dlp failed (try `yt-dlp -U`):\n{tail}")
+        raise RuntimeError(f"yt-dlp failed (try `uv pip install -U yt-dlp`):\n{tail}")
     info = json.loads((workdir / "source.info.json").read_text(encoding="utf-8"))
     media = next(p for p in workdir.glob("source.*")
                  if p.suffix in {".mkv", ".mp4", ".webm", ".m4a", ".opus", ".mp3"})
+
+    # Subtitles are only one of several lyrics sources, so failing to get them
+    # (rate limits are common) must not stop the import.
+    sub = _run(base + [
+        "--skip-download", "--write-subs", "--write-auto-subs",
+        "--sub-langs", _sub_langs(langs), "--sub-format", "vtt", "--sleep-subtitles", "1",
+        "-o", out_tpl, url,
+    ])
+    if sub.returncode != 0:
+        last = (sub.stderr.strip().splitlines() or ["unknown error"])[-1]
+        log.warning("subtitles not downloaded, continuing without them: %s", last)
     subs: dict[str, Path] = {}
-    for p in workdir.glob("source.*.vtt"):
+    for p in sorted(workdir.glob("source.*.vtt")):
         lang = p.name.split(".")[1]
         subs.setdefault(lang.split("-")[0], p)
     manual = {k.split("-")[0] for k in (info.get("subtitles") or {})}

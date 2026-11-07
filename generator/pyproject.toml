@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Downloading from YouTube (personal use).
-youtube = ["yt-dlp>=2025.10.22"]
+youtube = ["yt-dlp[default,curl-cffi]>=2025.10.22"]
 # Heavy machine-learning steps. Install PyTorch with CUDA first, see README.
 ml = [
   "audio-separator[gpu]>=0.30",

@@ -27,3 +27,26 @@ def test_fill_missing_word_times():
     words = [TimedWord(["a"], 0, 100), TimedWord(["1"], -1, -1), TimedWord(["b"], 300, 400)]
     _fill_missing(words, 0, 500)
     assert (words[1].start_ms, words[1].end_ms) == (100, 300)
+
+
+def test_whisperx_windows_use_known_bounds(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    from karaoke_gen import align
+
+    seen = {}
+    fake = types.SimpleNamespace(
+        load_audio=lambda path: np.zeros(16000 * 60, dtype=np.float32),
+        load_align_model=lambda language_code, device: (None, None),
+        align=lambda segs, *a, **k: seen.setdefault("segs", segs) and {"segments": [
+            {"start": s["start"], "end": s["end"], "words": []} for s in segs]},
+    )
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    lines = [LyricLine("long line", 1000, 16000), LyricLine("next", 20000, None),
+             LyricLine("last", 40000, None)]
+    align.align_whisperx("v.wav", lines, "en", "cpu", 60000)
+    ends = [s["end"] for s in seen["segs"]]
+    assert ends == [16.0, 40.0, 48.0]

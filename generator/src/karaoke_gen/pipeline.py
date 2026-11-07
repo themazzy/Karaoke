@@ -143,6 +143,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     if previous is not None and previous != fingerprint:
         p.warn("source differs from the cached import; redoing every step")
         force |= {"decode", "separate", "pitch", "align", "encode"}
+        # Delete the old recording's outputs before recording the new source,
+        # so an interrupted run can never resume with stale stems.
+        _clear_outputs(song_dir, keep={x.name for x in cache.glob("source.*")} - {"source.json"})
     if cached("decode", original_wav):
         p.step("decode", cached=True)
     else:
@@ -277,6 +280,12 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     notes = sum(len(x.notes) for x in lines)
     p.done(str(song_dir), lines=len(lines), notes=notes, problems=len(problems))
     return song_dir
+
+
+def _clear_outputs(song_dir: Path, keep: set[str]) -> None:
+    for path in [*song_dir.glob("*"), *(song_dir / ".cache").glob("*")]:
+        if path.is_file() and path.name not in keep:
+            path.unlink()
 
 
 def _fingerprint(src: Path, source: str) -> dict:

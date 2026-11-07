@@ -46,6 +46,7 @@ class ImportOptions:
 class LyricsChoice:
     lines: list[LyricLine]
     source: str
+    language: str | None = None  # known from the source (e.g. a subtitle track)
 
 
 def safe_name(text: str) -> str:
@@ -140,7 +141,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         its old output, before the step replaces it. A run that fails after
         this point then cannot resume with a mix of old and new files."""
         redone.add(step)
-        for later in _downstream(step, upstream):
+        # The step's own old outputs go too: if it then fails, nothing is left
+        # that a later run could mistake for a finished (or pre-metadata) cache.
+        for later in {step} | _downstream(step, upstream):
             for name in STEP_OUTPUTS[later]:
                 path = song_dir / name
                 if path.is_file():
@@ -203,7 +206,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     # 6. Lyrics
     p.step("lyrics")
     choice = find_lyrics(opt, src, tags, yt, duration_s, p)
-    lang = opt.lang or tags.get("language")
+    lang = opt.lang or (choice.language if choice else None) or tags.get("language")
     if choice is None:
         p.warn("no lyrics found; transcribing the vocals with Whisper, please check them")
         lines, lang = align.transcribe_whisperx(str(vocals_wav), lang, _device(opt))
@@ -438,7 +441,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
             lines = parse_subtitles(yt.subtitles[lang].read_text(encoding="utf-8-sig"))
             if lines:
                 kind = "manual" if lang in yt.manual_subtitle_langs else "auto"
-                return LyricsChoice(lines, f"youtube-subs:{lang}:{kind}")
+                return LyricsChoice(lines, f"youtube-subs:{lang}:{kind}", language=lang)
     return None
 
 

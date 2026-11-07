@@ -91,7 +91,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     yt: youtube.Download | None = None
     if youtube.is_url(opt.source):
         p.step("download", opt.source)
-        yt = youtube.download(opt.source, staging)
+        sub_langs = (opt.lang,) if opt.lang else ("cs", "en")
+        yt = youtube.download(opt.source, staging, langs=sub_langs)
         src = yt.media
     else:
         src = Path(opt.source).expanduser().resolve()
@@ -428,8 +429,11 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
                 return LyricsChoice(parse_plain(hit.plain), f"lrclib:{hit.id}:plain")
     # e) YouTube creator subtitles, then auto captions
     if yt and yt.subtitles:
-        order = sorted(yt.subtitles, key=lambda k: (k not in yt.manual_subtitle_langs,
-                                                    k != (opt.lang or "cs"), k != "en"))
+        # With an explicit --lang, captions in another language would be aligned
+        # with the wrong model, so only that language is considered.
+        candidates = [k for k in yt.subtitles if not opt.lang or k == opt.lang]
+        order = sorted(candidates, key=lambda k: (k not in yt.manual_subtitle_langs,
+                                                  k != (opt.lang or "cs"), k != "en"))
         for lang in order:
             lines = parse_subtitles(yt.subtitles[lang].read_text(encoding="utf-8-sig"))
             if lines:

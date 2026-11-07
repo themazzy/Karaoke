@@ -7,6 +7,7 @@ or with a different option only redoes what is needed.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import re
@@ -197,16 +198,22 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     align_file = cache / "alignment.json"
     key_text = "\n".join(f"{x.start_ms}|{x.end_ms}|{x.text}" for x in choice.lines)
     lyrics_key = hashlib.sha1(f"{lang}\n{key_text}".encode()).hexdigest()
-    timed = _load_alignment(align_file, lyrics_key) if cached("align", align_file) else None
+    # The cache also records which aligner made it: asking for a different one,
+    # or installing WhisperX after a fallback run, realigns.
+    wanted = opt.aligner if opt.aligner != "auto" else (
+        "whisperx" if _installed("whisperx") else "voicing")
+    timed = (_load_alignment(align_file, lyrics_key, wanted)
+             if cached("align", align_file) else None)
     if timed is not None:
         p.step("align", cached=True)
     else:
-        timed = None
+        method = "voicing"
         if opt.aligner in ("auto", "whisperx"):
             try:
                 p.step("align", f"WhisperX ({lang})")
                 timed = align.align_whisperx(str(vocals_wav), choice.lines, lang, _device(opt),
                                              int(duration_s * 1000))
+                method = "whisperx"
             except ImportError:
                 if opt.aligner == "whisperx":
                     raise
@@ -214,7 +221,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         if timed is None:
             p.step("align", "voicing")
             timed = align.align_by_voicing(choice.lines, curve, lang)
-        _save_alignment(align_file, timed, lyrics_key)
+        _save_alignment(align_file, timed, lyrics_key, method)
 
     # 8. Chart
     p.step("chart")
@@ -289,6 +296,13 @@ GENERATED_CACHE_FILES = ("original.wav", "vocals.wav", "instrumental.wav", "voca
                          "lyrics.json", "alignment.json", "import.log")
 
 
+def _installed(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _clear_outputs(song_dir: Path) -> None:
     """Remove a previous recording's generated outputs, leaving user files alone."""
     cache = song_dir / ".cache"
@@ -358,18 +372,20 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
     return None
 
 
-def _save_alignment(path: Path, timed: list[TimedLine], key: str) -> None:
+def _save_alignment(path: Path, timed: list[TimedLine], key: str, method: str) -> None:
     lines = [[[s.text, s.start_ms, s.end_ms] for s in line.syllables] for line in timed]
     tmp = path.with_name(path.name + ".part")
-    tmp.write_text(json.dumps({"lyrics_key": key, "lines": lines}, ensure_ascii=False),
+    data = {"lyrics_key": key, "method": method, "lines": lines}
+    tmp.write_text(json.dumps(data, ensure_ascii=False),
                    encoding="utf-8")
     tmp.replace(path)
 
 
-def _load_alignment(path: Path, key: str) -> list[TimedLine] | None:
-    """Cached alignment, or None when it was made for different lyrics."""
+def _load_alignment(path: Path, key: str, method: str) -> list[TimedLine] | None:
+    """Cached alignment, or None when it was made for other lyrics or by another aligner."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("lyrics_key") != key:
+    if (not isinstance(data, dict) or data.get("lyrics_key") != key
+            or data.get("method") != method):
         return None
     return [TimedLine([TimedSyllable(t, int(a), int(b)) for t, a, b in line])
             for line in data["lines"]]

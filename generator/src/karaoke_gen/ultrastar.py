@@ -20,7 +20,10 @@ _TYPE = {v: k for k, v in _MARK.items()} | {"G": "golden"}
 def export(song: SongMap, path: Path, track: int = 0) -> None:
     beat_ms = 15000.0 / EXPORT_BPM
     lines = song.tracks[track].lines
-    gap = lines[0].notes[0].t if lines and lines[0].notes else 0
+    # UltraStar has no separate offset, so the map's sync correction is baked
+    # into GAP: every note moves by offset_ms, durations stay the same.
+    offset = int(song.audio.get("offset_ms") or 0)
+    gap = lines[0].notes[0].t + offset if lines and lines[0].notes else offset
     meta = song.meta
     out = [
         f"#TITLE:{meta.get('title', '')}",
@@ -42,7 +45,7 @@ def export(song: SongMap, path: Path, track: int = 0) -> None:
     out += [f"#BPM:{EXPORT_BPM:g}", f"#GAP:{gap}"]
 
     def beat(ms: int) -> int:
-        return int(round((ms - gap) / beat_ms))
+        return int(round((ms + offset - gap) / beat_ms))
 
     for li, line in enumerate(lines):
         for n in line.notes:

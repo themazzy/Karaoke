@@ -184,3 +184,27 @@ def test_timestamped_txt_sidecar_keeps_timing(tmp_path):
     choice = find_lyrics(ImportOptions(source=str(src), out_dir=tmp_path, offline=True),
                          src, {}, None, 60.0, Progress())
     assert [(x.start_ms, x.text) for x in choice.lines] == [(10000, "Hello world")]
+
+
+def test_cached_alignment_is_redone_for_another_aligner(tmp_path, stub_ml, monkeypatch, capsys):
+    import sys
+    import types
+
+    from karaoke_gen import align
+
+    src = tmp_path / "s.wav"
+    _tone(src)
+    lrc = tmp_path / "w.lrc"
+    lrc.write_text("[00:01.00]la la\n", encoding="utf-8")
+    args = ["--out", str(tmp_path / "S"), "--offline", "--json", "--lyrics", str(lrc),
+            "--artist", "X", "--title", "Y"]
+    assert cli.main(["import", str(src), "--aligner", "voicing", *args]) == 0
+
+    calls = []
+    monkeypatch.setitem(sys.modules, "whisperx", types.ModuleType("whisperx"))
+    monkeypatch.setattr(align, "align_whisperx",
+                        lambda *a, **k: calls.append(1) or align.align_by_voicing(
+                            a[1], pitch.extract(), "en"))
+    capsys.readouterr()
+    assert cli.main(["import", str(src), "--aligner", "whisperx", *args]) == 0
+    assert calls == [1]

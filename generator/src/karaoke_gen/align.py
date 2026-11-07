@@ -143,15 +143,18 @@ def align_whisperx(
         segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})
 
     model, metadata = whisperx.load_align_model(language_code=lang, device=device)
-    aligned = whisperx.align(segments, model, metadata, audio, device,
-                             return_char_alignments=False)
     out_words: list[list[TimedWord]] = []
-    for seg, line in zip(aligned["segments"], lines, strict=False):
+    for seg_in, line in zip(segments, lines, strict=True):
+        # One call per lyric line: WhisperX splits a segment into sentences, so
+        # aligning lines together would lose which words belong to which line.
+        aligned = whisperx.align([seg_in], model, metadata, audio, device,
+                                 return_char_alignments=False)
+        out_segs = aligned.get("segments") or []
+        wx_words = [w for seg in out_segs for w in seg.get("words", [])]
         words_sylls = split_line(line.text, lang)
-        wx_words = seg.get("words", [])
         timed: list[TimedWord] = []
-        seg_start = int(seg["start"] * 1000)
-        seg_end = int(seg["end"] * 1000)
+        seg_start = int(seg_in["start"] * 1000)
+        seg_end = int(seg_in["end"] * 1000)
         for wi, sylls in enumerate(words_sylls):
             w = wx_words[wi] if wi < len(wx_words) else {}
             if "start" in w and "end" in w:

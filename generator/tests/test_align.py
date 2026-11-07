@@ -41,7 +41,7 @@ def test_whisperx_windows_use_known_bounds(monkeypatch):
     fake = types.SimpleNamespace(
         load_audio=lambda path: np.zeros(16000 * 60, dtype=np.float32),
         load_align_model=lambda language_code, device: (None, None),
-        align=lambda segs, *a, **k: seen.setdefault("segs", segs) and {"segments": [
+        align=lambda segs, *a, **k: seen.setdefault("segs", []).extend(segs) or {"segments": [
             {"start": s["start"], "end": s["end"], "words": []} for s in segs]},
     )
     monkeypatch.setitem(sys.modules, "whisperx", fake)
@@ -50,3 +50,30 @@ def test_whisperx_windows_use_known_bounds(monkeypatch):
     align.align_whisperx("v.wav", lines, "en", "cpu", 60000)
     ends = [s["end"] for s in seen["segs"]]
     assert ends == [16.0, 40.0, 48.0]
+
+
+def test_whisperx_sentence_split_keeps_words_on_their_line(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    from karaoke_gen import align
+
+    def fake_align(segs, *a, **k):
+        (seg,) = segs  # one line per call
+        if seg["text"] == "Hello. Goodbye.":
+            return {"segments": [
+                {"start": 1.0, "end": 2.0, "words": [{"word": "Hello.", "start": 1.0, "end": 2.0}]},
+                {"start": 2.0, "end": 3.0,
+                 "words": [{"word": "Goodbye.", "start": 2.0, "end": 3.0}]}]}
+        return {"segments": [{"start": 5.0, "end": 6.0,
+                              "words": [{"word": "Next", "start": 5.0, "end": 6.0}]}]}
+
+    fake = types.SimpleNamespace(load_audio=lambda p: np.zeros(16000 * 10, dtype=np.float32),
+                                 load_align_model=lambda **k: (None, None), align=fake_align)
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    lines = [LyricLine("Hello. Goodbye.", 1000, 4000), LyricLine("Next", 5000, 7000)]
+    timed = align.align_whisperx("v.wav", lines, "en", "cpu", 10000)
+    assert timed[0].syllables[-1].end_ms == 3000
+    assert timed[1].syllables[0].start_ms == 5000

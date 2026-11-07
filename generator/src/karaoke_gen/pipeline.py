@@ -384,7 +384,8 @@ def _clear_outputs(song_dir: Path) -> None:
 
 def _fingerprint(src: Path, source: str) -> dict:
     """Identity of the imported recording: the URL for downloads, otherwise
-    size plus a hash of the first and last MiB of the file."""
+    size plus a hash of the first and last MiB of the file (the whole file
+    when it is 2 MiB or smaller)."""
     if youtube.is_url(source):
         return {"url": source}
     h = hashlib.sha1()
@@ -393,7 +394,8 @@ def _fingerprint(src: Path, source: str) -> dict:
         h.update(f.read(1 << 20))
         if size > 2 << 20:
             f.seek(-(1 << 20), 2)
-            h.update(f.read())
+        # The rest of a small file, or the last MiB of a large one.
+        h.update(f.read())
     return {"size": size, "sha1": h.hexdigest()}
 
 

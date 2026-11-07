@@ -427,3 +427,11 @@ def test_subtitle_language_picks_the_alignment_language(tmp_path):
     opt = ImportOptions(source="https://youtu.be/x", out_dir=tmp_path, offline=True)
     choice = find_lyrics(opt, tmp_path / "source.mkv", {}, yt, 60.0, Progress())
     assert choice.language == "cs"
+
+
+def test_fingerprint_covers_the_tail_of_mid_sized_files(tmp_path):
+    a, b = tmp_path / "a.flac", tmp_path / "b.flac"
+    head = b"\0" * (1 << 20)
+    a.write_bytes(head + b"A" * (512 << 10))
+    b.write_bytes(head + b"B" * (512 << 10))
+    assert pipeline._fingerprint(a, str(a)) != pipeline._fingerprint(b, str(b))

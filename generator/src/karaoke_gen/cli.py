@@ -53,7 +53,7 @@ def _cmd_import(args, argv: list[str]) -> int:
         message = f"{type(e).__name__}: {e}"
         if any(hint in str(e).lower() for hint in ("cuda error", "cuda out of memory", "cublas")):
             message = ("Graphics-card processing failed. Restart the game and choose CPU in "
-                       "Settings > General > Import processing before retrying. "
+                       "Settings > Importing > Import processing before retrying. "
                        "Completed steps are cached; the failed step will be retried safely.")
         p.error(message, log=str(log_path))
         _failure_hint(args, log_path)

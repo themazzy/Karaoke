@@ -89,7 +89,7 @@ Open the video in your browser and complete YouTube's check. If imports still
 require authentication, follow yt-dlp's official
 [YouTube cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies),
 then select the exported Netscape `cookies.txt` in the game's
-**Settings → General → YouTube sign-in (optional)** and save. Keep this file
+**Settings → Importing → YouTube sign-in file** and save. Keep this file
 private; it contains sign-in data. The game stores its path, never reads browser
 profiles automatically, and clearing the setting disables its use. Authentication
 does not guarantee that YouTube will allow a download.

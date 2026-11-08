@@ -356,7 +356,7 @@ func test_app_smoke() -> void:
 	check(main.screen is LibraryScreen, "starts on the library")
 	check(main.screen.songs.size() == 2, "library lists the fixtures")
 	check(main.screen._part.visible, "the duet shows a part picker")
-	main.screen._list.select(1)
+	main.screen.select_song(1)
 	main.screen._update_buttons()
 	check(not main.screen._part.visible, "a solo song hides it")
 	main.screen.show_hits([{"song_id": 5, "artist": "A", "title": "B", "rating": 4.0},
@@ -733,7 +733,7 @@ func test_two_players() -> void:
 	await get_tree().process_frame
 	check(main.mic.voices.size() == 2, "the mic has a voice per player")
 	var lib = main.screen
-	lib._list.select(0)
+	lib.select_song(0)
 	lib._update_buttons()
 	check(lib._part.visible and lib._part.get_item_text(0) == "Anna & Ben", "two singers share the duet")
 	check(lib._mic_meters.size() == 2, "a meter per player")

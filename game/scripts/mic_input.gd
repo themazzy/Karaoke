@@ -546,7 +546,7 @@ func _update_helper() -> void:
 	OS.set_environment("PYTHONUNBUFFERED", "1")
 	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
 	if info.is_empty():
-		_helper_said("Could not start '%s' for the second microphone (Settings → uv command)." % cmd[0], true)
+		_helper_said("Could not start '%s' for the second microphone (Settings → Folders → uv command)." % cmd[0], true)
 		return
 	_helper_pid = info.pid
 	_helper_pipe = info.stdio

@@ -59,7 +59,7 @@ func start(source: String) -> Error:
 	_set_youtube_env()
 	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
 	if info.is_empty():
-		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → uv command)" % cmd[0], "")
+		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → Folders → uv command)" % cmd[0], "")
 		return ERR_CANT_CREATE
 	running = true
 	last_ratio = 0.0
@@ -137,7 +137,7 @@ static func parse_search(output: String) -> Dictionary:
 			return {"hits": ev.get("hits", []), "error": ""}
 		if ev.event == "error":
 			return {"hits": [], "error": str(ev.get("message", "USDB search failed"))}
-	return {"hits": [], "error": "USDB search gave no answer (see Settings → generator)"}
+	return {"hits": [], "error": "USDB search gave no answer (check Settings → Folders)"}
 
 
 static func hit_label(h: Dictionary) -> String:
@@ -173,7 +173,7 @@ func _run_search(query: String, cmd: Array) -> void:
 	var code := OS.execute(cmd[0], cmd[1], out, true)
 	var res := parse_search("\n".join(out))
 	if code == -1:
-		res = {"hits": [], "error": "Could not start '%s' (Settings → uv command)" % cmd[0]}
+		res = {"hits": [], "error": "Could not start '%s' (Settings → Folders → uv command)" % cmd[0]}
 	call_deferred("_search_finished", query, res)
 
 

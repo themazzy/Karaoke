@@ -163,7 +163,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     fingerprint = _fingerprint(src, opt.source)
     previous = (json.loads(source_file.read_text(encoding="utf-8"))
                 if source_file.exists() else None)
-    if previous is not None and previous != fingerprint:
+    if previous is not None and not _same_source(previous, fingerprint):
+        log.info("cached source %s, now %s", previous, fingerprint)
         p.warn("source differs from the cached import; redoing every step")
         force |= {"decode", "separate", "pitch", "align", "encode"}
         # Delete the old recording's outputs before recording the new source,
@@ -590,7 +591,8 @@ def _fingerprint(src: Path, source: str) -> dict:
     size plus a hash of the first and last MiB of the file (the whole file
     when it is 2 MiB or smaller)."""
     if youtube.is_url(source):
-        return {"url": source}
+        vid = youtube.video_key(source)
+        return {"url": source, "video": vid} if vid else {"url": source}
     h = hashlib.sha1()
     size = src.stat().st_size
     with src.open("rb") as f:
@@ -600,6 +602,15 @@ def _fingerprint(src: Path, source: str) -> dict:
         # The rest of a small file, or the last MiB of a large one.
         h.update(f.read())
     return {"size": size, "sha1": h.hexdigest()}
+
+
+def _same_source(previous: dict, now: dict) -> bool:
+    """The same recording: equal fingerprints, or links to the same video
+    (another URL form, tracking parameters, a playlist around it)."""
+    if previous == now:
+        return True
+    a = previous.get("video") or (youtube.video_key(previous["url"]) if "url" in previous else None)
+    return a is not None and a == now.get("video")
 
 
 def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float,

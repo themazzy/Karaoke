@@ -483,3 +483,17 @@ def test_usdb_chart_is_used_and_shifted_to_the_recording(tmp_path, stub_ml, monk
     assert song.tracks[1].lines[0].text == "Zpívej"
     shift = [e for e in events if e.get("shift_ms") is not None][0]["shift_ms"]
     assert abs(shift - 500) <= 20
+
+
+def test_same_video_under_another_url_is_the_same_source():
+    from karaoke_gen import youtube
+
+    a = pipeline._fingerprint(None, "https://www.youtube.com/watch?v=abcdefghijk")
+    b = pipeline._fingerprint(None, "https://youtu.be/abcdefghijk?si=xyz")
+    c = pipeline._fingerprint(None, "https://www.youtube.com/watch?v=abcdefghijk&list=PL1&index=2")
+    d = pipeline._fingerprint(None, "https://www.youtube.com/watch?v=zzzzzzzzzzz")
+    assert pipeline._same_source(a, b) and pipeline._same_source(a, c)
+    assert not pipeline._same_source(a, d)
+    # Caches written before the video key was recorded.
+    assert pipeline._same_source({"url": "https://youtube.com/watch?v=abcdefghijk&pp=1"}, a)
+    assert youtube.video_key("https://example.com/song.mp3") is None

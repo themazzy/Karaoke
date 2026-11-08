@@ -27,6 +27,17 @@ def is_url(source: str) -> bool:
     return bool(re.match(r"https?://", source))
 
 
+_YT_ID = re.compile(
+    r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/|v/)|youtu\.be/)"
+    r"([A-Za-z0-9_-]{11})")
+
+
+def video_key(url: str) -> str | None:
+    """"youtube:<id>" for a YouTube video link in any of its forms, else None."""
+    m = _YT_ID.search(url)
+    return f"youtube:{m.group(1)}" if m else None
+
+
 def _ytdlp_cmd() -> list[str]:
     """Prefer the yt-dlp installed with karaoke-gen (it has the extras we pin),
     then one on PATH."""

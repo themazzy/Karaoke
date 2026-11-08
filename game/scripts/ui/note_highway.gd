@@ -10,7 +10,9 @@ const COLORS := {
 }
 const MIN_RANGE := 11  # semitones shown at least
 
-## Singers drawn here: {scorer: Scorer, trail: Array, color: Color}.
+## Singers drawn here: {scorer: Scorer, trail: Array, color: Color,
+## now: float, last: float}. `now` is the pitch being sung (moved next to the
+## target octave, NAN when silent) and `last` the last one heard: the pointer.
 var singers: Array = []
 var line: Dictionary = {}
 var line_index := -1
@@ -68,6 +70,7 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.03, 0.08, 0.55))
 	if line.is_empty():
+		_pointers()
 		return
 	var h := row_height()
 	for p in range(_lo, _hi + 1):
@@ -95,9 +98,30 @@ func _draw() -> void:
 			_bar(r.grow(4), Color(0, 0, 0, 0), Color(Main.GOLD, 0.9), 3)
 	for sg in singers:
 		_trail(sg.trail, sg.color)
+	_pointers()
 	# Cursor at the music time.
 	var cx := clampf(x_of(time_ms), 0.0, size.x)
 	draw_line(Vector2(cx, 0), Vector2(cx, size.y), Color(Main.ACCENT, 0.9), 3.0)
+
+
+func _pointers() -> void:
+	# Always-visible arrow per singer at the current pitch: bright while
+	# singing, dimmed at the last note heard while silent.
+	var x := clampf(x_of(score_ms), size.x * 0.06, size.x - 10.0) if not line.is_empty() else size.x * 0.06
+	for si in singers.size():
+		var sg: Dictionary = singers[si]
+		var now: float = sg.get("now", NAN)
+		var pitch: float = now if not is_nan(now) else sg.get("last", NAN)
+		if is_nan(pitch):
+			continue
+		var y := y_of(clampf(pitch, _lo - 0.5, _hi + 0.5))
+		var col: Color = sg.color if not is_nan(now) else Color(sg.color, 0.5)
+		var tip := Vector2(x - 12.0, y)
+		var w := 36.0
+		var hh := 19.0
+		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-w, -hh), tip + Vector2(-w, hh)]), col)
+		draw_polyline(PackedVector2Array([tip, tip + Vector2(-w, -hh), tip + Vector2(-w, hh), tip]),
+				Color(0, 0, 0, 0.6 * col.a), 2.0, true)
 
 
 func _trail(trail: Array, color: Color) -> void:

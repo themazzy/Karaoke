@@ -74,7 +74,9 @@ func _ready() -> void:
 		col.add_child(box)
 		var hw: Control = NoteHighway.new()
 		for p in lane.players:
-			hw.singers.append({"scorer": p.scorer, "trail": p.trail, "color": p.color})
+			var sg := {"scorer": p.scorer, "trail": p.trail, "color": p.color, "now": NAN, "last": NAN}
+			p["pointer"] = sg
+			hw.singers.append(sg)
 		hw.custom_minimum_size.y = 240 if two_lanes else 440
 		hw.size_flags_vertical = SIZE_EXPAND_FILL
 		box.add_child(hw)
@@ -277,6 +279,14 @@ func _process(delta: float) -> void:
 		var t: float = chart_t - Settings.player_delay(p.voice) - mic.window_ms * 0.5
 		p.scorer.feed(t, sung)
 		var lane: Dictionary = p.lane
+		# The pointer: current pitch near the current (or coming) line's notes.
+		var near: int = lane.line if lane.line >= 0 else mini(lane.hint, lane.lines.size() - 1)
+		if is_nan(sung):
+			p.pointer.now = NAN
+		elif near >= 0:
+			var shown := Scorer.display_pitch(sung, _target_pitch(lane.lines[near], t))
+			p.pointer.now = shown
+			p.pointer.last = shown
 		if lane.line >= 0 and not is_nan(sung):
 			var target := _target_pitch(lane.lines[lane.line], t)
 			p.trail.append(Vector2(t, Scorer.display_pitch(sung, target)))

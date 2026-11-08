@@ -31,6 +31,8 @@ folders, the uv command, the microphone and its delay in **Settings**.
   login in Settings → General (it is stored only on this PC); without it, songs are
   charted automatically.
 - Lyrics fill with colour smoothly through each syllable as it is sung.
+- An arrow per singer always shows the pitch you sing (dimmed at your last note
+  while you are quiet), on top of the trail of your voice.
 - If hits seem to register late, raise **Mic delay** in Settings (or press
   **Calibrate…**); lower it if early.
 

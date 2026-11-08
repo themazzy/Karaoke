@@ -46,3 +46,6 @@ core/build/
 *.so
 *.dll
 *.dylib
+
+# Tiny generated test tones for the game tests
+!game/tests/fixtures/**/*.ogg

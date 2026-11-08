@@ -1,0 +1,30 @@
+name: game
+
+on:
+  push:
+    branches: [main]
+    paths: ["game/**", ".github/workflows/game.yml"]
+  pull_request:
+    paths: ["game/**", ".github/workflows/game.yml"]
+
+env:
+  GODOT_VERSION: "4.7"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+      - name: Import project
+        run: ./godot --headless --path game --import
+      - name: Run tests
+        # Godot can exit 0 after a script error, so the summary line is checked too.
+        run: |
+          ./godot --headless --path game res://tests/run_tests.tscn 2>&1 | tee test.log
+          grep -q " 0 failed" test.log
+          ! grep -q "SCRIPT ERROR" test.log

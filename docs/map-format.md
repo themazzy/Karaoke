@@ -39,11 +39,14 @@ Songs/Artist - Title/
 | `notes[].type` | string | `normal`, `golden` (double score), `freestyle` (not scored), `rap` (timing only) |
 | `pitch_curve.file` | string | Raw curve of the original singer: little-endian float32 pairs (Hz, confidence) every `hop_ms` |
 
-## Scoring rules (planned for the game, M2)
+## Scoring rules (game/scripts/scorer.gd)
 
 - Pitch is compared as pitch class (pitch mod 12), so singing an octave lower still counts.
-- Tolerance: about plus or minus 1 semitone on easy, 0.5 on normal, 0.25 on hard.
-- Maximum 10,000 points per song: notes 9,000 (golden notes count double), line bonus 1,000.
+- Tolerance: plus or minus 1.5 semitones on easy, 1 on normal, 0.5 on hard.
+- Maximum 10,000 points per song: notes 9,000 split by duration (golden notes count double),
+  line bonus 1,000 split evenly over lines with scored notes, by the share of the line hit.
+- Freestyle notes are not scored; rap notes only need a voice.
+- A note counts as hit in the summary when at least half its length was sung in tune.
 
 ## UltraStar compatibility
 

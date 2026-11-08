@@ -1,0 +1,14 @@
+{
+  "format": "karaoke-map",
+  "version": 1,
+  "meta": {"title": "Sine Song", "artist": "Test Artist", "language": "en", "duration_ms": 2000},
+  "audio": {"original": "instrumental.ogg", "instrumental": "instrumental.ogg", "offset_ms": 0},
+  "tracks": [{"lines": [
+    {"start_ms": 200, "end_ms": 900, "notes": [
+      {"t": 200, "d": 300, "pitch": 69, "text": "Hel", "type": "normal"},
+      {"t": 500, "d": 400, "pitch": 71, "text": "lo ", "type": "golden"}]},
+    {"start_ms": 1000, "end_ms": 1700, "notes": [
+      {"t": 1000, "d": 300, "pitch": 67, "text": "sine ", "type": "rap"},
+      {"t": 1300, "d": 400, "pitch": 64, "text": "world", "type": "freestyle"}]}
+  ]}]
+}

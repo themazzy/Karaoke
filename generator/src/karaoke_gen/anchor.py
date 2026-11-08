@@ -24,10 +24,11 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from .lyrics_text import LyricLine
 
-_WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?", re.UNICODE)
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 
 
 @dataclass
@@ -67,6 +68,7 @@ def other_languages(lines: Sequence[LyricLine], lang: str) -> list[str]:
     return out
 
 
+@lru_cache(maxsize=16384)
 def similar(a: str, b: str) -> bool:
     if a == b:
         return True

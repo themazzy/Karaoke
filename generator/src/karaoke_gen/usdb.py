@@ -205,7 +205,7 @@ def norm(text: str) -> str:
     text = _NOISE.sub(" ", text or "")
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
-    text = re.sub(r"[^a-z0-9]+", " ", text)
+    text = "".join(c if c.isalnum() else " " for c in text)
     return " ".join(text.split())
 
 
@@ -264,39 +264,46 @@ def align_offset(notes: list[tuple[int, int, int, str]], hz: np.ndarray, conf: n
     of note time where the voice is within a semitone of the note (any octave).
     Returns (shift, score at the shift, score with no shift).
     """
+    if hop_ms <= 0 or not np.isfinite(hop_ms) or search_ms < 0:
+        raise ValueError("hop_ms must be positive and search_ms must be nonnegative")
+    if len(hz) != len(conf):
+        raise ValueError("pitch and confidence must have the same length")
+    if not len(hz):
+        return 0, 0.0, 0.0
     step = 20.0
-    n = int(len(hz) * hop_ms / step) + 1
-    idx = (np.arange(n) * step / hop_ms).astype(int).clip(0, max(0, len(hz) - 1))
-    voiced = (conf[idx] >= 0.5) & (hz[idx] > 0)
-    sung = np.full(n, np.nan)
-    sung[voiced] = 69.0 + 12.0 * np.log2(hz[idx][voiced] / 440.0)
-    # Chart on the same grid.
-    target = np.full(n + 2 * int(search_ms / step) + 1, np.nan)
+    idx = (np.arange(0, len(hz) * hop_ms, step) / hop_ms).astype(int)
+    n = len(idx)
+    voiced = (conf[idx] >= 0.5) & np.isfinite(hz[idx]) & (hz[idx] > 0)
+    sung_midi = 69.0 + 12.0 * np.log2(hz[idx][voiced] / 440.0)
+    # A bit per pitch class keeps simultaneous duet notes instead of allowing
+    # the last singer's part to overwrite the other. Precompute the tolerance
+    # once, rather than repeating pitch arithmetic for every candidate shift.
+    sung = np.zeros(n, dtype=np.uint16)
+    for chroma in range(12):
+        distance = np.abs((sung_midi - chroma + 6) % 12 - 6)
+        sung[voiced] |= (distance <= 1.0).astype(np.uint16) << chroma
+    target = np.zeros(n + 2 * int(search_ms / step) + 1, dtype=np.uint16)
     pad = int(search_ms / step)
     for t, d, midi, typ in notes:
-        if typ in ("freestyle",):
+        if typ in ("freestyle", "rap"):
             continue
         a = pad + int(round(t / step))
         b = pad + int(round((t + d) / step))
-        if 0 <= a < len(target):
-            target[a:min(b, len(target))] = midi
-    total = np.count_nonzero(~np.isnan(target))
+        a, b = max(0, a), min(b, len(target))
+        if a < b:
+            target[a:b] |= np.uint16(1 << (midi % 12))
+    total = np.count_nonzero(target)
     if total == 0:
         return 0, 0.0, 0.0
 
     def score(shift_steps: int) -> float:
         # Chart moved later by shift_steps: sung[k] compared with target[k + pad - shift].
         seg = target[pad - shift_steps: pad - shift_steps + n]
-        if len(seg) < n:
-            seg = np.concatenate([seg, np.full(n - len(seg), np.nan)])
-        both = ~np.isnan(seg) & ~np.isnan(sung)
-        if not both.any():
-            return 0.0
-        d = np.mod(sung[both] - seg[both], 12.0)
-        d = np.minimum(d, 12.0 - d)
-        return float(np.count_nonzero(d <= 1.0)) / total
+        return float(np.count_nonzero(seg & sung)) / total
 
     shifts = range(-pad, pad + 1)
     scores = np.array([score(s) for s in shifts])
-    best = int(np.argmax(scores))
+    # Repeated notes can fit several shifts equally well; keep the smallest
+    # correction rather than arbitrarily choosing the earliest candidate.
+    best = min(np.flatnonzero(scores == scores.max()), key=lambda i: abs(shifts[i]))
     return int(round(shifts[best] * step)), float(scores[best]), float(scores[pad])

@@ -18,6 +18,14 @@ _LRC_TIME = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _LRC_TAG = re.compile(r"^\[(ar|ti|al|by|offset|length|re|ve|au|#):", re.IGNORECASE)
 _LRC_OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 _LRC_WORD_TIME = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
+_SECTION = re.compile(
+    r"\((?:verse|chorus|pre[- ]?chorus|post[- ]?chorus|refrain|bridge|intro|outro|"
+    r"interlude|instrumental|solo|hook)(?:\s+\d+)?\)", re.IGNORECASE
+)
+_NON_VOCAL = re.compile(
+    r"\((?:music|instrumental|applause|cheering|laughter|silence)(?:\s+[^)]*)?\)",
+    re.IGNORECASE,
+)
 
 
 def _frac_to_ms(frac: str | None) -> int:
@@ -70,7 +78,7 @@ def parse_plain(text: str) -> list[LyricLine]:
     out = []
     for raw in text.lstrip("\ufeff").splitlines():
         s = raw.strip()
-        if not s or re.fullmatch(r"[\[(].*[\])]", s):
+        if not s or re.fullmatch(r"\[.*\]", s) or _SECTION.fullmatch(s):
             continue
         out.append(LyricLine(text=s))
     return out
@@ -99,8 +107,11 @@ def parse_subtitles(text: str) -> list[LyricLine]:
                 continue
             g = m.groups()
             start, end = _hms(*g[0:4]), _hms(*g[4:8])
-            body = [html.unescape(_TAGS.sub("", r)).strip() for r in rows[i + 1 :]]
-            body = [b for b in body if b and not re.fullmatch(r"[\[(♪].*[\])♪]", b)]
+            body = [html.unescape(_TAGS.sub("", r)).strip(" \t♪♫") for r in rows[i + 1 :]]
+            # Musical-note markers enclose sung lyrics, not stage directions.
+            # Parenthesized backing vocals are lyrics too.
+            body = [b for b in body if b and not re.fullmatch(r"\[.*\]", b)
+                    and not _NON_VOCAL.fullmatch(b)]
             if not body:
                 break
             # Rolling auto-captions repeat rows already shown; keep only new rows.

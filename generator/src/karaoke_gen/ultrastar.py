@@ -7,6 +7,7 @@ is in quarter notes). Notes are relative to #GAP (ms). Pitch 0 is middle C
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -17,13 +18,13 @@ _MARK = {"normal": ":", "golden": "*", "freestyle": "F", "rap": "R"}
 _TYPE = {v: k for k, v in _MARK.items()} | {"G": "golden"}
 
 
-def export(song: SongMap, path: Path, track: int = 0) -> None:
+def export(song: SongMap, path: Path, track: int | None = None) -> None:
     beat_ms = 15000.0 / EXPORT_BPM
-    lines = song.tracks[track].lines
+    tracks = song.tracks if track is None else [song.tracks[track]]
     # UltraStar has no separate offset, so the map's sync correction is baked
     # into GAP: every note moves by offset_ms, durations stay the same.
     offset = int(song.audio.get("offset_ms") or 0)
-    gap = lines[0].notes[0].t + offset if lines and lines[0].notes else offset
+    gap = min((n.t for tr in tracks for n in tr.notes()), default=0) + offset
     meta = song.meta
     out = [
         f"#TITLE:{meta.get('title', '')}",
@@ -47,13 +48,19 @@ def export(song: SongMap, path: Path, track: int = 0) -> None:
     def beat(ms: int) -> int:
         return int(round((ms + offset - gap) / beat_ms))
 
-    for li, line in enumerate(lines):
-        for n in line.notes:
-            b0 = beat(n.t)
-            length = max(1, beat(n.end) - b0)
-            out.append(f"{_MARK[n.type]} {b0} {length} {n.pitch - 60} {n.text}")
-        if li + 1 < len(lines):
-            out.append(f"- {beat(line.end_ms)}")
+    if len(tracks) > 1:
+        for i, tr in enumerate(tracks, 1):
+            out.append(f"#P{i}:{tr.singer}")
+    for i, tr in enumerate(tracks, 1):
+        if len(tracks) > 1:
+            out.append(f"P{i}")
+        for li, line in enumerate(tr.lines):
+            for n in line.notes:
+                b0 = beat(n.t)
+                length = max(1, beat(n.end) - b0)
+                out.append(f"{_MARK[n.type]} {b0} {length} {n.pitch - 60} {n.text}")
+            if li + 1 < len(tr.lines):
+                out.append(f"- {beat(line.end_ms)}")
     out.append("E")
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
@@ -119,6 +126,8 @@ def parse(text: str, name: str = "", base: Path | None = None) -> SongMap:
 
     bpm = float(headers.get("BPM", "300").replace(",", "."))
     gap = float(headers.get("GAP", "0").replace(",", "."))
+    if not math.isfinite(bpm) or bpm <= 0 or not math.isfinite(gap):
+        raise ValueError("UltraStar BPM must be positive and BPM/GAP must be finite")
     beat_ms = 15000.0 / bpm
 
     def ms(b: float) -> int:

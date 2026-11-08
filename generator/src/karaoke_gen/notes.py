@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from heapq import heappop, heappush
 
 import numpy as np
 
@@ -35,7 +36,7 @@ class TimedLine:
 def hz_to_midi(hz: np.ndarray) -> np.ndarray:
     hz = np.asarray(hz, dtype=float)
     out = np.full(hz.shape, np.nan)
-    ok = hz > 0
+    ok = np.isfinite(hz) & (hz > 0)
     out[ok] = 69.0 + 12.0 * np.log2(hz[ok] / 440.0)
     return out
 
@@ -96,18 +97,33 @@ def _segments(midi: np.ndarray, hop_ms: float, min_ms: float = 60, step: float =
     if len(idx) == 0:
         return []
     segs: list[list[int]] = [[int(idx[0])]]
+    # An incremental median avoids copying and sorting the entire growing note
+    # for every frame (quadratic work for sustained notes).
+    lower, upper = [-float(midi[idx[0]])], []
+    rest_frames = max(1, int(np.ceil(80 / hop_ms)))
     for k in idx[1:]:
         cur = segs[-1]
-        center = float(np.median(midi[cur]))
-        if abs(midi[k] - center) > step:
+        center = -lower[0] if len(lower) > len(upper) else (upper[0] - lower[0]) / 2
+        if k - cur[-1] - 1 >= rest_frames or abs(midi[k] - center) > step:
             segs.append([int(k)])
+            lower, upper = [-float(midi[k])], []
         else:
             cur.append(int(k))
+            value = float(midi[k])
+            if value <= -lower[0]:
+                heappush(lower, -value)
+            else:
+                heappush(upper, value)
+            if len(lower) > len(upper) + 1:
+                heappush(upper, -heappop(lower))
+            elif len(upper) > len(lower):
+                heappush(lower, -heappop(upper))
     # Merge segments shorter than min_ms into a neighbour.
     min_frames = max(1, int(round(min_ms / hop_ms)))
     merged: list[list[int]] = []
     for s in segs:
-        if merged and (len(s) < min_frames or len(merged[-1]) < min_frames):
+        if (merged and s[0] - merged[-1][-1] - 1 < rest_frames
+                and (len(s) < min_frames or len(merged[-1]) < min_frames)):
             merged[-1].extend(s)
         else:
             merged.append(s)
@@ -137,17 +153,21 @@ def build_notes(
             if not segs:
                 # Unvoiced or unclear: keep the text, do not score pitch.
                 notes.append(
-                    Note(syl.start_ms, max(min_note_ms, syl.end_ms - syl.start_ms),
+                    Note(syl.start_ms, max(1, syl.end_ms - syl.start_ms),
                          last_pitch, syl.text, "freestyle")
                 )
                 continue
             for si, seg in enumerate(segs):
-                t0 = syl.start_ms if si == 0 else int(round((a + seg[0]) * hop))
-                t1 = (
-                    syl.end_ms
-                    if si == len(segs) - 1
-                    else int(round((a + segs[si + 1][0]) * hop))
-                )
+                voiced_start = int(round((a + seg[0]) * hop))
+                voiced_end = int(round((a + seg[-1] + 1) * hop))
+                t0 = (syl.start_ms if si == 0 and voiced_start - syl.start_ms < 80
+                      else voiced_start)
+                next_start = (syl.end_ms if si == len(segs) - 1
+                              else int(round((a + segs[si + 1][0]) * hop)))
+                # Keep actual breaths/rests empty instead of scoring through
+                # them; very short voicing dropouts still belong to the note.
+                t1 = min(syl.end_ms,
+                         voiced_end if next_start - voiced_end >= 80 else next_start)
                 pitch = int(round(float(np.median(span[seg]))))
                 last_pitch = pitch
                 notes.append(Note(t0, max(1, t1 - t0), pitch, syl.text if si == 0 else "~"))
@@ -186,7 +206,8 @@ def _merge_and_fix(notes: list[Note], min_note_ms: int) -> list[Note]:
     # Very short melisma fragments fold into the previous note.
     fixed: list[Note] = []
     for n in out:
-        if fixed and n.text == "~" and n.d < min_note_ms // 2:
+        if (fixed and n.text == "~" and n.d < min_note_ms // 2
+                and n.t - fixed[-1].end < 30):
             fixed[-1].d = n.end - fixed[-1].t
         else:
             fixed.append(n)

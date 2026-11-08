@@ -36,6 +36,11 @@ def separate(wav: Path, outdir: Path, model: str | None = None,
     use_gpu = gpu_available() if device is None else device.startswith("cuda")
     model = resolve_model(model, device)
     kwargs = {"output_dir": str(outdir), "output_format": "WAV"}
+    if use_gpu:
+        # Bound each RoFormer attention window; its implementation ignores
+        # batch_size, so a small batch alone does not bound GPU memory.
+        kwargs["mdxc_params"] = {"segment_size": 256, "override_model_segment_size": True,
+                                "batch_size": 1, "overlap": None, "pitch_shift": 0}
     if model_dir:
         kwargs["model_file_dir"] = str(model_dir)
     sep = Separator(**kwargs)

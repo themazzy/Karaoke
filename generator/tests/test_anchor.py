@@ -97,3 +97,12 @@ def test_other_languages_by_script():
     assert other_languages(lines, "en") == ["ko"]
     assert other_languages(lines, "ko") == []
     assert other_languages([LyricLine("alpha")] * 10, "en") == []
+
+
+def test_typographic_apostrophes_match_the_transcribed_contraction():
+    from karaoke_gen.anchor import line_words
+
+    assert line_words("don't stop") == line_words("don’t stop")
+    w = line_windows([LyricLine("don’t stop")],
+                     [AsrWord("don't", 1000, 1300), AsrWord("stop", 1400, 1800)], 5000)
+    assert w.confidence == 1.0

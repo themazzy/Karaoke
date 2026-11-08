@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -13,6 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger("karaoke_gen")
+
+
+class YouTubeError(RuntimeError):
+    """An actionable download/search failure, rather than an empty result."""
+
+
+class AuthenticationRequired(YouTubeError):
+    pass
 
 
 @dataclass
@@ -60,6 +69,45 @@ def _check_js_runtime() -> None:
         log.warning("no Deno or Node found: YouTube downloads may fail or miss formats")
 
 
+def _base_args() -> list[str]:
+    args = ["--no-playlist", "--no-progress", "--socket-timeout", "20", "--retries", "2"]
+    # Node is supported but is not enabled by yt-dlp's defaults. Supply an
+    # explicit path so both search and download use the detected runtime.
+    for runtime in ("deno", "node"):
+        executable = shutil.which(runtime)
+        if executable:
+            args += ["--js-runtimes", f"{runtime}:{executable}"]
+            break
+    cookies = os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip()
+    if cookies:
+        path = Path(cookies).expanduser()
+        if not path.is_file():
+            raise YouTubeError("YouTube cookies file not found. Select an existing cookies.txt "
+                               "in Settings → General → YouTube sign-in, or clear that field.")
+        args += ["--cookies", str(path)]
+    return args
+
+
+def _raise_failure(proc: subprocess.CompletedProcess, action: str) -> None:
+    detail = (proc.stderr or proc.stdout or "unknown error").strip()
+    lower = detail.casefold()
+    if any(hint in lower for hint in
+           ("not a bot", "sign in to confirm", "cookies are no longer valid")):
+        if os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip():
+            help_text = "YouTube rejected the saved sign-in. Export fresh YouTube cookies " \
+                        "and select the new cookies.txt in Settings → General → YouTube sign-in."
+        else:
+            help_text = "YouTube requires sign-in on this connection. Open the video in your " \
+                        "browser, complete YouTube's sign-in/check, then select an exported " \
+                        "YouTube cookies.txt in Settings → General → YouTube sign-in."
+        raise AuthenticationRequired(help_text)
+    if "429" in lower or "too many requests" in lower:
+        raise YouTubeError("YouTube is temporarily limiting requests. Wait before retrying. "
+                           "Repeated retries or switching videos will not fix this limit.")
+    tail = "\n".join(detail.splitlines()[-6:])
+    raise YouTubeError(f"{action} failed:\n{tail}")
+
+
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     log.debug("run: %s", shlex.join(cmd))
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -88,10 +136,12 @@ REGIONS = {"cs": ("cs-CZ",), "en": ("en-US", "en-GB", "en-AU", "en-CA")}
 def search_url(query: str) -> str | None:
     """Link to the first YouTube search result for `query`, None if none."""
     _check_js_runtime()
-    proc = _run(_ytdlp_cmd() + ["--no-playlist", "--no-progress", "--skip-download",
+    proc = _run(_ytdlp_cmd() + _base_args() + ["--skip-download",
                                 "--print", "id", f"ytsearch1:{query}"])
     vid = (proc.stdout or "").strip().splitlines()
-    if proc.returncode != 0 or not vid or not re.fullmatch(r"[\w-]{11}", vid[0].strip()):
+    if proc.returncode != 0:
+        _raise_failure(proc, "YouTube search")
+    if not vid or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid[0].strip()):
         return None
     return f"https://www.youtube.com/watch?v={vid[0].strip()}"
 
@@ -100,7 +150,7 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
              max_height: int = 1080) -> Download:
     workdir.mkdir(parents=True, exist_ok=True)
     _check_js_runtime()
-    base = _ytdlp_cmd() + ["--no-playlist", "--no-progress"]
+    base = _ytdlp_cmd() + _base_args()
     out_tpl = str(workdir / "source.%(ext)s")
     proc = _run(base + [
         "-f", f"bv*[height<={max_height}]+ba/b",
@@ -110,8 +160,7 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
         url,
     ])
     if proc.returncode != 0:
-        tail = "\n".join(proc.stderr.strip().splitlines()[-6:])
-        raise RuntimeError(f"yt-dlp failed (try `uv pip install -U yt-dlp`):\n{tail}")
+        _raise_failure(proc, "YouTube download")
     info = json.loads((workdir / "source.info.json").read_text(encoding="utf-8"))
     media = next(p for p in workdir.glob("source.*")
                  if p.suffix in {".mkv", ".mp4", ".webm", ".m4a", ".opus", ".mp3"})

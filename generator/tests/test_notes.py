@@ -56,3 +56,40 @@ def test_notes_never_overlap_across_lines():
     assert all(b.t >= a.end for a, b in zip(notes, notes[1:], strict=False))
     assert all(n.d > 0 for n in notes)
     assert out[1].start_ms == out[1].notes[0].t
+
+
+def test_notes_leave_a_long_breath_or_rest_unscored():
+    curve = make_curve([(200, 400, 60), (800, 1000, 60)], 1400)
+    out = build_notes([TimedLine([TimedSyllable("ah", 0, 1200)])], curve)
+    assert [(n.t, n.end, n.text) for n in out[0].notes] == [(200, 400, "ah"), (800, 1000, "~")]
+
+
+def test_short_voicing_dropouts_stay_in_the_note():
+    curve = make_curve([(0, 300, 60), (330, 700, 60)], 1000)
+    out = build_notes([TimedLine([TimedSyllable("ah", 0, 700)])], curve)
+    assert [(n.t, n.end) for n in out[0].notes] == [(0, 700)]
+
+
+def test_short_continuation_after_a_rest_does_not_fill_the_silence():
+    curve = make_curve([(0, 500, 69), (1000, 1030, 71)], 1100)
+    out = build_notes([TimedLine([TimedSyllable("hold", 0, 1030)])], curve)
+    assert [(n.t, n.end) for n in out[0].notes] == [(0, 500), (1000, 1030)]
+
+
+def test_nonfinite_pitch_is_unvoiced():
+    curve = make_curve([(0, 500, 60)], 1000)
+    curve.hz[10:20] = np.inf
+    assert np.isnan(clean_midi(curve)[10:20]).all()
+
+
+def test_pitch_frames_never_extend_notes_past_the_syllable_end():
+    curve = make_curve([(0, 400, 60), (500, 900, 62)], 1000)
+    out = build_notes([TimedLine([TimedSyllable("ah", 0, 835)])], curve)
+    assert out[0].notes[-1].end == 835
+
+
+def test_short_unvoiced_syllables_do_not_push_later_words_out_of_time():
+    curve = make_curve([(100, 500, 60)], 1000)
+    out = build_notes([TimedLine([TimedSyllable("sh ", 90, 100),
+                                  TimedSyllable("ah", 100, 500)])], curve)
+    assert [(n.t, n.end) for n in out[0].notes] == [(90, 100), (100, 500)]

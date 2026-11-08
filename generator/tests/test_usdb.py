@@ -86,6 +86,34 @@ def test_align_offset_finds_the_shift():
     assert best > 0.9 and unshifted < 0.3
 
 
+def test_align_offset_accepts_either_simultaneous_duet_part():
+    first = [(1000 + i * 700, 500, 60 + i % 5, "normal") for i in range(20)]
+    second = [(t, d, midi + 5, typ) for t, d, midi, typ in first]
+    hz, conf = _curve_from_notes(first, 840, length_ms=18000)
+    shift, best, _ = usdb.align_offset(first + second, hz, conf, 10.0)
+    assert shift == 840
+    assert best > 0.98
+
+
+def test_align_offset_ignores_rap_and_handles_empty_pitch():
+    empty = np.array([], dtype=np.float32)
+    assert usdb.align_offset([(0, 1000, 60, "normal")], empty, empty, 10) == (0, 0, 0)
+    notes = [(1000, 1000, 60, "rap")]
+    hz, conf = _curve_from_notes(notes, 0)
+    assert usdb.align_offset(notes, hz, conf, 10) == (0, 0, 0)
+
+
+def test_align_offset_prefers_no_shift_when_no_match():
+    hz = np.zeros(1000, dtype=np.float32)
+    assert usdb.align_offset([(1000, 1000, 60, "normal")], hz, hz, 10) == (0, 0, 0)
+
+
+def test_best_match_preserves_non_latin_titles():
+    hits = [usdb.UsdbHit(1, "BTS", "봄날"), usdb.UsdbHit(2, "BTS", "불타오르네")]
+    assert usdb.best_match(hits, "BTS", "봄날").song_id == 1
+    assert usdb.best_match(hits, "BTS", "日本語") is None
+
+
 def test_ultrastar_duet_parts():
     txt = "\n".join([
         "#TITLE:Duet", "#ARTIST:Two", "#BPM:300", "#GAP:1000", "#P1:Anna", "#P2:Ben",
@@ -143,3 +171,25 @@ def test_usdb_skipped_without_login(tmp_path: Path, monkeypatch):
     opt = pipeline.ImportOptions(source="x", out_dir=tmp_path)
     log = open(tmp_path / "log", "w")
     assert pipeline._usdb_chart(opt, "A", "B", tmp_path, Progress(False, log)) == (None, None)
+
+
+def test_chart_recording_mismatch_rejects_lyrics_beyond_audio():
+    chart = ultrastar.parse("#BPM:300\n#GAP:1000\n: 0 20 0 A\n: 300 80 0 B\nE\n")
+    reason = pipeline._usdb_recording_mismatch(chart, 8.0, (0, 0.9, 0.9), "song.wav")
+    assert "outside the audio" in reason
+
+
+def test_chart_recording_mismatch_rejects_near_chance_pitch_agreement():
+    chart = ultrastar.parse("#BPM:300\n#GAP:1000\n: 0 100 0 Sing\nE\n")
+    reason = pipeline._usdb_recording_mismatch(chart, 8.0, (-500, 0.27, 0.2), "song.wav")
+    assert "27%" in reason
+    assert pipeline._usdb_recording_mismatch(chart, 8.0, (500, 0.9, 0.1), "song.wav") is None
+
+
+def test_chart_recording_mismatch_trusts_its_exact_video_and_rap():
+    chart = ultrastar.parse(
+        "#VIDEO:v=abcdefghijk\n#BPM:300\n#GAP:1000\n: 0 100 0 Sing\nE\n")
+    assert pipeline._usdb_recording_mismatch(
+        chart, 8.0, (0, 0.1, 0.1), "https://youtu.be/abcdefghijk") is None
+    chart.tracks[0].notes()[0].type = "rap"
+    assert pipeline._usdb_recording_mismatch(chart, 8.0, (0, 0.0, 0.0), "song.wav") is None

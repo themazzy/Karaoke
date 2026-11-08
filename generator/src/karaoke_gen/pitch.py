@@ -49,7 +49,7 @@ def _torchcrepe(audio: np.ndarray, device: str | None) -> PitchCurve:
     pitch, periodicity = torchcrepe.predict(
         x, SAMPLE_RATE, hop, FMIN, FMAX, model="full",
         decoder=torchcrepe.decode.viterbi, return_periodicity=True,
-        batch_size=1024, device=device,
+        batch_size=128, device=device,
     )
     periodicity = torchcrepe.filter.median(periodicity, 3)
     hz = pitch.squeeze(0).cpu().numpy()

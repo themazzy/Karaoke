@@ -485,6 +485,45 @@ def test_usdb_chart_is_used_and_shifted_to_the_recording(tmp_path, stub_ml, monk
     assert abs(shift - 500) <= 20
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_mismatched_usdb_chart_falls_back_unless_explicitly_selected(
+        tmp_path, stub_ml, monkeypatch, capsys, explicit):
+    from karaoke_gen import usdb
+    from karaoke_gen.lyrics_text import LyricLine
+
+    txt = ("#TITLE:Píseň\n#ARTIST:Testovací kapela\n#BPM:300\n#GAP:1000\n"
+           ": 0 20 0 Start\n: 300 80 0 Wrong version\nE\n")
+
+    class Client:
+        def __init__(self, *args):
+            pass
+
+        def search(self, *args, **kwargs):
+            return [usdb.UsdbHit(42, "Testovací kapela", "Píseň")]
+
+        def get_txt(self, song_id):
+            return txt
+
+    monkeypatch.setenv("USDB_USER", "u")
+    monkeypatch.setenv("USDB_PASSWORD", "p")
+    monkeypatch.setattr(usdb, "Client", Client)
+    monkeypatch.setattr(pipeline, "find_lyrics", lambda *args: pipeline.LyricsChoice(
+        [LyricLine("la la", 1000, 3000)], "recording-test", "en"))
+    src = tmp_path / "song.flac"
+    _tone(src)
+    args = ["import", str(src), "--out", str(tmp_path / "S"), "--aligner", "voicing", "--json"]
+    if explicit:
+        args += ["--usdb-id", "42"]
+    assert cli.main(args) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    song = SongMap.load(tmp_path / "S" / "Testovací kapela - Píseň" / "song.json")
+    assert song.meta["lyrics_source"] == ("usdb:42" if explicit else "recording-test")
+    assert any(e["event"] == "warning" and "outside the audio" in e.get("message", "")
+               for e in events)
+    if not explicit:
+        assert max(n.end for tr in song.tracks for n in tr.notes()) <= 8000
+
+
 def test_same_video_under_another_url_is_the_same_source():
     from karaoke_gen import youtube
 
@@ -539,6 +578,24 @@ def test_import_usdb_chart_uses_its_own_video(tmp_path, stub_ml, monkeypatch, ca
     song = json.loads((tmp_path / "S" / "Band - Song" / "song.json").read_text(encoding="utf-8"))
     assert song["meta"]["usdb_id"] == 77
     assert song["meta"]["url"].endswith("bbbbbbbbbbb")
+
+
+def test_usdb_download_authentication_failure_does_not_try_search(tmp_path, monkeypatch):
+    from karaoke_gen import youtube
+
+    monkeypatch.setattr(pipeline, "_from_usdb", lambda opt, song_id, p: (
+        opt, "chart", ["https://youtu.be/abcdefghijk", "ytsearch:Band Song"]))
+    tried = []
+
+    def auth_required(url, *args, **kwargs):
+        tried.append(url)
+        raise youtube.AuthenticationRequired("YouTube needs you to sign in")
+
+    monkeypatch.setattr(youtube, "download", auth_required)
+    monkeypatch.setattr(youtube, "search_url", lambda query: pytest.fail("must not search"))
+    with pytest.raises(youtube.AuthenticationRequired, match="sign in"):
+        pipeline.run(pipeline.ImportOptions(source="usdb:77", out_dir=tmp_path))
+    assert tried == ["https://youtu.be/abcdefghijk"]
 
 
 def test_usdb_search_command(monkeypatch, capsys):

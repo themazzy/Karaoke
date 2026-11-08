@@ -1,6 +1,6 @@
 from helpers import make_curve
 
-from karaoke_gen.align import TimedWord, _fill_missing, align_by_voicing
+from karaoke_gen.align import TimedWord, _fill_missing, _match_word_times, align_by_voicing
 from karaoke_gen.lyrics_text import LyricLine
 
 
@@ -118,3 +118,69 @@ def test_untimed_lyrics_survive_a_curve_without_voiced_frames():
     timed = align_by_voicing([LyricLine("la la"), LyricLine("da da")], curve, "en")
     assert len(timed) == 2 and all(t.syllables for t in timed)
     assert timed[1].syllables[0].start_ms > timed[0].syllables[0].start_ms
+
+
+def test_untimed_last_syllable_includes_the_last_voiced_frame():
+    curve = make_curve([(1000, 2000, 60)], 3000)
+    timed = align_by_voicing([LyricLine("la la")], curve, "en")
+    assert timed[0].syllables[-1].end_ms == 2000
+
+
+def test_voicing_fallback_does_not_invent_notes_past_the_recording():
+    curve = make_curve([(1000, 2000, 60)], 2000)
+    timed = align_by_voicing([LyricLine("last", 1900, 3000),
+                             LyricLine("outside", 5000, 6000)], curve, "en")
+    assert len(timed) == 1
+    assert timed[0].syllables[-1].end_ms <= 2000
+
+
+def test_word_timing_survives_punctuation_and_dropped_words():
+    sylls = [["alpha "], ["beta "], ["gamma"]]
+    aligned = [{"word": "alpha", "start": 1.0, "end": 1.4},
+               {"word": "-", "start": 1.4, "end": 1.5},
+               {"word": "gamma", "start": 2.0, "end": 2.5}]
+    words = _match_word_times(sylls, aligned)
+    _fill_missing(words, 1000, 3000)
+    assert [(w.start_ms, w.end_ms) for w in words] == [(1000, 1400), (1400, 2000), (2000, 2500)]
+
+
+def test_missing_words_do_not_overrun_the_next_aligned_word():
+    words = [TimedWord(["a"], 0, 100), TimedWord(["b"], -1, -1),
+             TimedWord(["c"], -1, -1), TimedWord(["d"], 120, 200)]
+    _fill_missing(words, 0, 200)
+    assert words[2].end_ms == words[3].start_ms == 120
+
+
+def test_missing_word_with_no_gap_shares_a_neighbor_without_delaying_next():
+    words = [TimedWord(["a"], 0, 100), TimedWord(["b"], -1, -1),
+             TimedWord(["c"], 100, 200)]
+    _fill_missing(words, 0, 200)
+    assert [(w.start_ms, w.end_ms) for w in words] == [(0, 50), (50, 100), (100, 200)]
+
+
+def test_missing_initial_word_with_no_intro_shares_the_first_aligned_word():
+    words = [TimedWord(["a"], -1, -1), TimedWord(["b"], 0, 200)]
+    _fill_missing(words, 0, 200)
+    assert [(w.start_ms, w.end_ms) for w in words] == [(0, 100), (100, 200)]
+
+
+def test_whisperx_ignores_windows_outside_audio(monkeypatch):
+    import sys
+    import types
+
+    import numpy as np
+
+    from karaoke_gen import align
+
+    seen = []
+    fake = types.SimpleNamespace(
+        load_audio=lambda path: np.zeros(16000 * 2, dtype=np.float32),
+        load_align_model=lambda **k: (None, None),
+        align=lambda segs, *a, **k: seen.extend(segs) or {"segments": []},
+    )
+    monkeypatch.setitem(sys.modules, "whisperx", fake)
+    result = align.align_whisperx("v.wav", [LyricLine("last", 1900, 3000),
+                                          LyricLine("outside", 5000, 6000)],
+                                 "en", "cpu", 6000)
+    assert len(result) == 1
+    assert seen[0]["end"] == 2.0

@@ -25,7 +25,9 @@ class Progress:
                                                                            logging.INFO)
         log.log(level, "%s", json.dumps(payload, ensure_ascii=False))
         if self.json_mode:
-            self.stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            # ASCII JSON remains lossless after parsing and works even when a
+            # Windows terminal/launcher supplies a legacy stdout code page.
+            self.stream.write(json.dumps(payload, ensure_ascii=True) + "\n")
         else:
             label = payload.get("step", payload["event"])
             msg = payload.get("message", "")

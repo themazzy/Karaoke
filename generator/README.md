@@ -56,6 +56,13 @@ redo a step. Lyrics are tried in this order: `--lyrics` file, a `.lrc`/`.txt` ne
 song, lyrics in the file's tags, [LRCLIB](https://lrclib.net), YouTube creator subtitles,
 YouTube auto captions, and finally a Whisper transcription.
 
+Imports default to `--device cpu`. Use `--device cuda` only to explicitly opt
+into GPU processing. CPU mode uses the lighter MDX separator by default; an
+explicit `--model` still selects another model. GPU mode bounds RoFormer window
+sizes and pitch batches, but this does not guarantee driver stability. After a
+CUDA illegal-memory-access error, stop that process and retry on CPU in a fresh
+process; do not retry GPU inference within the failed CUDA context.
+
 ### Hand-made charts from USDB
 
 When `USDB_USER` and `USDB_PASSWORD` are set (the game sets them from Settings; never put
@@ -70,6 +77,29 @@ matching its notes against the sung pitch (up to ±15 s). `--usdb-id N` picks a 
 recording it was timed to), falling back to a YouTube search for artist and title.
 
 ## When something fails
+
+### YouTube asks you to sign in
+
+If an import says **Sign in to confirm you're not a bot**, YouTube is rejecting
+anonymous requests from the current connection. This also affects search; a
+different song link or an already-current yt-dlp installation cannot by itself
+remove that sign-in requirement.
+
+Open the video in your browser and complete YouTube's check. If imports still
+require authentication, follow yt-dlp's official
+[YouTube cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies),
+then select the exported Netscape `cookies.txt` in the game's
+**Settings → General → YouTube sign-in (optional)** and save. Keep this file
+private; it contains sign-in data. The game stores its path, never reads browser
+profiles automatically, and clearing the setting disables its use. Authentication
+does not guarantee that YouTube will allow a download.
+
+For the CLI, set `KARAOKE_YOUTUBE_COOKIES` to the private file's absolute path.
+The same authentication applies to video downloads, search and subtitles. If
+YouTube rejects a saved sign-in, export fresh cookies. HTTP 429 means to wait
+before retrying, rather than repeatedly searching for other videos.
+
+### Diagnosing other failures
 
 1. Run `karaoke-gen doctor`. It checks Python packages, PyTorch and CUDA, your GPU and driver,
    FFmpeg and its encoders, yt-dlp, and whether LRCLIB and YouTube are reachable, and lists

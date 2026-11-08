@@ -62,3 +62,13 @@ def test_chorus_repeated_later_is_kept():
            "2\n00:00:10,000 --> 00:00:11,000\nSing again\n")
     lines = parse_subtitles(srt)
     assert [(x.start_ms, x.end_ms) for x in lines] == [(1000, 2000), (10000, 11000)]
+
+
+def test_musical_note_markers_preserve_sung_subtitles():
+    srt = "1\n00:00:01,000 --> 00:00:03,000\n♪ Sing this line ♪\n(oh oh)\n"
+    assert [x.text for x in parse_subtitles(srt)] == ["Sing this line", "(oh oh)"]
+
+
+def test_plain_preserves_parenthesized_backing_vocals():
+    assert [x.text for x in parse_plain("(Chorus)\n(oh oh)\n[Verse 2]\nSing this\n")] == [
+        "(oh oh)", "Sing this"]

@@ -11,8 +11,10 @@ Two strategies:
 from __future__ import annotations
 
 import logging
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 import numpy as np
 
@@ -66,12 +68,14 @@ def align_by_voicing(
     result: list[TimedLine] = []
     if timed:
         for i, (line, words) in enumerate(zip(lines, split, strict=True)):
-            start = int(line.start_ms)  # type: ignore[arg-type]
+            start = max(0, int(line.start_ms))  # type: ignore[arg-type]
             end = line.end_ms if line.end_ms is not None else start + 6000
             if i + 1 < len(lines) and lines[i + 1].start_ms is not None:
                 end = min(end, int(lines[i + 1].start_ms))  # type: ignore[arg-type]
             end = min(end, total_ms) if total_ms else end
-            result.append(_spread(words, voiced, hop, start, max(end, start + 200)))
+            if end <= start:
+                continue
+            result.append(_spread(words, voiced, hop, start, end))
         return [r for r in result if r.syllables]
     by_line = _spread_untimed(split, voiced, hop)
     return [TimedLine(by_line[k]) for k in sorted(by_line)]
@@ -91,8 +95,8 @@ def _spread_untimed(split, voiced, hop) -> dict[int, list[TimedSyllable]]:
     weights = np.array([count_vowel_weight(s) for _, s in flat])
     cum_w = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
     voiced_idx = np.where(voiced)[0]
-    pos = np.clip((cum_w * (len(voiced_idx) - 1)).round().astype(int), 0, len(voiced_idx) - 1)
-    frames = voiced_idx[pos]
+    pos = np.clip((cum_w * len(voiced_idx)).round().astype(int), 0, len(voiced_idx))
+    frames = voiced_idx[np.minimum(pos, len(voiced_idx) - 1)]
     by_line: dict[int, list[TimedSyllable]] = {}
     for k, (li, s) in enumerate(flat):
         t0 = int(frames[k] * hop)
@@ -104,7 +108,7 @@ def _spread_untimed(split, voiced, hop) -> dict[int, list[TimedSyllable]]:
 def _voiced_end(idx: np.ndarray, pos: np.ndarray, i: int, offset: int, hop: float) -> int:
     """End (ms) of syllable i, whose voiced frames are idx[pos[i]:pos[i + 1]]:
     one frame past its last voiced frame. Pauses between syllables stay empty."""
-    last = max(int(pos[i]), int(pos[i + 1]) - 1)
+    last = min(len(idx) - 1, max(int(pos[i]), int(pos[i + 1]) - 1))
     return int((offset + idx[last] + 1) * hop)
 
 
@@ -157,8 +161,8 @@ def _spread(words, voiced, hop, start_ms, end_ms) -> TimedLine:
         # Map syllable weights onto voiced frames only, so pauses stay empty.
         weights = np.array([count_vowel_weight(s) for s in sylls])
         cum = np.concatenate([[0], np.cumsum(weights)]) / weights.sum()
-        pos = np.clip((cum * (len(idx) - 1)).round().astype(int), 0, len(idx) - 1)
-        edges = [(a + idx[p]) * hop for p in pos]
+        pos = np.clip((cum * len(idx)).round().astype(int), 0, len(idx))
+        edges = [(a + idx[min(p, len(idx) - 1)]) * hop for p in pos]
         edges[0], edges[-1] = lo, hi
         out = []
         for i, s in enumerate(sylls):
@@ -191,7 +195,9 @@ def align_whisperx(
     import whisperx  # heavy import, ml extra
 
     audio = whisperx.load_audio(vocals_wav)
-    dur = duration_ms / 1000 if duration_ms else len(audio) / 16000
+    dur = min(duration_ms / 1000, len(audio) / 16000) if duration_ms else len(audio) / 16000
+    if windows is not None and len(windows) != len(lines):
+        raise ValueError("alignment windows must have one entry per lyric line")
     guesses = None
     segments = []
     kept = []
@@ -214,9 +220,14 @@ def align_whisperx(
             if guesses is None:
                 guesses = _guess_windows(lines, curve, lang, dur)
             start, end = guesses[i]
-        segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})
+        start, end = max(0.0, start), min(dur, end)
+        if end <= start or not split_line(line.text, lang):
+            continue
+        segments.append({"start": start, "end": end, "text": line.text})
         kept.append(line)
 
+    if not segments:
+        return []
     model, metadata = whisperx.load_align_model(language_code=lang, device=device)
     out_words: list[list[TimedWord]] = []
     for seg_in, line in zip(segments, kept, strict=True):
@@ -227,18 +238,35 @@ def align_whisperx(
         out_segs = aligned.get("segments") or []
         wx_words = [w for seg in out_segs for w in seg.get("words", [])]
         words_sylls = split_line(line.text, lang)
-        timed: list[TimedWord] = []
+        timed = _match_word_times(words_sylls, wx_words)
         seg_start = int(seg_in["start"] * 1000)
         seg_end = int(seg_in["end"] * 1000)
-        for wi, sylls in enumerate(words_sylls):
-            w = wx_words[wi] if wi < len(wx_words) else {}
-            if "start" in w and "end" in w:
-                timed.append(TimedWord(sylls, int(w["start"] * 1000), int(w["end"] * 1000)))
-            else:
-                timed.append(TimedWord(sylls, -1, -1))
         _fill_missing(timed, seg_start, seg_end)
         out_words.append(timed)
     return words_to_lines(out_words)
+
+
+def _match_word_times(words_sylls: list[list[str]], aligned: list[dict]) -> list[TimedWord]:
+    """Map the aligner's words by text, so a dropped word or punctuation token
+    cannot shift the timing of every following word in the lyric line."""
+    def key(text: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKC", text).casefold()
+                       if c.isalnum())
+
+    source = [key("".join(sylls)) for sylls in words_sylls]
+    candidates = [(key(w.get("word", "")), w) for w in aligned]
+    candidates = [(text, w) for text, w in candidates if text]
+    result = [TimedWord(sylls, -1, -1) for sylls in words_sylls]
+    matcher = SequenceMatcher(None, source, [text for text, _ in candidates], autojunk=False)
+    for a, b, size in matcher.get_matching_blocks():
+        for offset in range(size):
+            w = candidates[b + offset][1]
+            start, end = w.get("start"), w.get("end")
+            if (isinstance(start, (int, float)) and isinstance(end, (int, float))
+                    and np.isfinite(start) and np.isfinite(end) and end > start):
+                result[a + offset].start_ms = int(start * 1000)
+                result[a + offset].end_ms = int(end * 1000)
+    return result
 
 
 def _fill_missing(words: list[TimedWord], seg_start: int, seg_end: int) -> None:
@@ -255,7 +283,22 @@ def _fill_missing(words: list[TimedWord], seg_start: int, seg_end: int) -> None:
             j += 1
         lo = words[i - 1].end_ms if i > 0 else seg_start
         hi = words[j].start_ms if j < n else seg_end
-        hi = max(hi, lo + 100 * (j - i))
+        needed = sum(len(w.syllables) for w in words[i:j])
+        if hi - lo < needed and i > 0:
+            # With no gap, share a little of the preceding word rather than
+            # creating zero-length syllables that later push the chart late.
+            prev = words[i - 1]
+            reserve = min(100 * (j - i), max(0, (prev.end_ms - prev.start_ms) // 2))
+            lo -= reserve
+            prev.end_ms = lo
+        if hi - lo < needed and j < n:
+            nxt = words[j]
+            reserve = min(100 * (j - i), max(0, (nxt.end_ms - nxt.start_ms) // 2))
+            hi += reserve
+            nxt.start_ms = hi
+        # A short gap must stay short: inventing a minimum duration pushes the
+        # following correctly aligned word late and can run beyond the audio.
+        hi = max(hi, lo)
         step = (hi - lo) / (j - i)
         for k in range(i, j):
             words[k].start_ms = int(lo + step * (k - i))

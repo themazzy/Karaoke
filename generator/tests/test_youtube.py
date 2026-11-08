@@ -1,0 +1,99 @@
+import subprocess
+
+import pytest
+
+from karaoke_gen import youtube
+
+
+@pytest.fixture(autouse=True)
+def clean_youtube_auth(monkeypatch):
+    monkeypatch.delenv("KARAOKE_YOUTUBE_COOKIES", raising=False)
+    monkeypatch.setattr(youtube, "_ytdlp_cmd", lambda: ["yt-dlp"])
+
+
+def result(code=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess(["yt-dlp"], code, stdout, stderr)
+
+
+def test_node_only_installation_enables_node_for_youtube(monkeypatch):
+    monkeypatch.setattr(youtube.shutil, "which",
+                        lambda name: "C:/Tools/node.exe" if name == "node" else None)
+    args = youtube._base_args()
+    assert args[args.index("--js-runtimes") + 1] == "node:C:/Tools/node.exe"
+
+
+def test_deno_is_preferred_when_both_runtimes_exist(monkeypatch):
+    monkeypatch.setattr(youtube.shutil, "which", lambda name: f"/tools/{name}")
+    args = youtube._base_args()
+    assert args[args.index("--js-runtimes") + 1] == "deno:/tools/deno"
+
+
+def test_cookies_are_explicit_and_used_for_search_and_download(tmp_path, monkeypatch):
+    cookie_file = tmp_path / "private sign-in.txt"
+    contents = "# Netscape HTTP Cookie File\n"
+    cookie_file.write_text(contents, encoding="utf-8")
+    monkeypatch.setenv("KARAOKE_YOUTUBE_COOKIES", str(cookie_file))
+    commands = []
+
+    def fake_run(cmd):
+        commands.append(cmd)
+        if "--print" in cmd:
+            return result(stdout="abcdefghijk\n")
+        if "--skip-download" not in cmd:
+            (tmp_path / "source.info.json").write_text('{"subtitles": {}}', encoding="utf-8")
+            (tmp_path / "source.mkv").touch()
+        return result()
+
+    monkeypatch.setattr(youtube, "_run", fake_run)
+    assert youtube.search_url("a song") == "https://www.youtube.com/watch?v=abcdefghijk"
+    youtube.download("https://youtu.be/abcdefghijk", tmp_path)
+    assert len(commands) == 3
+    assert all(cmd[cmd.index("--cookies") + 1] == str(cookie_file) for cmd in commands)
+    assert cookie_file.read_text(encoding="utf-8") == contents
+
+
+def test_blank_auth_never_reads_browser_cookies():
+    args = youtube._base_args()
+    assert "--cookies" not in args and "--cookies-from-browser" not in args
+
+
+def test_missing_cookie_file_has_actionable_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_COOKIES", str(tmp_path / "missing.txt"))
+    with pytest.raises(youtube.YouTubeError, match="cookies file not found"):
+        youtube.search_url("a song")
+
+
+def test_search_bot_check_is_not_reported_as_no_results(monkeypatch):
+    monkeypatch.setattr(youtube, "_run", lambda cmd: result(
+        1, stderr="ERROR: Sign in to confirm you’re not a bot."))
+    with pytest.raises(youtube.AuthenticationRequired, match="Settings.*YouTube sign-in"):
+        youtube.search_url("a song")
+
+
+def test_download_bot_check_explains_authentication(tmp_path, monkeypatch):
+    monkeypatch.setattr(youtube, "_run", lambda cmd: result(
+        1, stderr="ERROR: Sign in to confirm you're not a bot."))
+    with pytest.raises(youtube.AuthenticationRequired, match="requires sign-in"):
+        youtube.download("https://youtu.be/abcdefghijk", tmp_path)
+
+
+def test_rejected_cookies_explain_how_to_refresh(monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_COOKIES", "private.txt")
+    with pytest.raises(youtube.AuthenticationRequired, match="rejected the saved sign-in"):
+        youtube._raise_failure(result(1, stderr="The cookies are no longer valid"), "download")
+
+
+def test_search_network_errors_are_not_reported_as_no_results(monkeypatch):
+    monkeypatch.setattr(youtube, "_run", lambda cmd: result(1, stderr="Connection timed out"))
+    with pytest.raises(youtube.YouTubeError, match="Connection timed out"):
+        youtube.search_url("a song")
+
+
+def test_rate_limit_explains_waiting():
+    with pytest.raises(youtube.YouTubeError, match="Wait before retrying"):
+        youtube._raise_failure(result(1, stderr="HTTP Error 429: Too Many Requests"), "download")
+
+
+def test_empty_successful_search_is_still_an_empty_result(monkeypatch):
+    monkeypatch.setattr(youtube, "_run", lambda cmd: result())
+    assert youtube.search_url("a song") is None

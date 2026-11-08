@@ -25,6 +25,10 @@ from .progress import Progress
 
 log = logging.getLogger("karaoke_gen")
 
+# Bump these when timing changes so existing songs receive the correction on
+# reimport while their decoded audio, stems and pitch remain cached.
+ALIGNMENT_METHODS = {"whisperx": "whisperx-anchored-3", "voicing": "voicing-2"}
+
 
 @dataclass
 class ImportOptions:
@@ -38,7 +42,7 @@ class ImportOptions:
     separation_model: str | None = None
     pitch_method: str = "auto"  # auto | crepe | pyin
     aligner: str = "auto"  # auto | whisperx | voicing
-    device: str | None = None
+    device: str | None = "cpu"
     ultrastar: bool = True
     usdb: bool = True  # look for a hand-made chart on USDB first (needs a login)
     usdb_id: int | None = None  # use this USDB chart
@@ -60,7 +64,7 @@ def safe_name(text: str) -> str:
 def _device(opt: ImportOptions) -> str:
     if opt.device:
         return opt.device
-    return "cuda" if separate.gpu_available() else "cpu"
+    return "cpu"
 
 
 def _read_tags(path: Path) -> dict:
@@ -111,6 +115,10 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
                 p.step("download", url)
                 yt = youtube.download(url, staging, langs=sub_langs)
                 break
+            except youtube.AuthenticationRequired:
+                # Searching another video cannot resolve an account/bot check,
+                # and would hide the useful authentication error from the game.
+                raise
             except RuntimeError as e:
                 if k + 1 == len(urls):
                     raise
@@ -232,14 +240,25 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         p.step("pitch", pitch_method)
         rerun("pitch")
         pitch_meta.unlink(missing_ok=True)
-        curve = pitch.extract(vocals_wav, opt.device, pitch_method)
+        curve = pitch.extract(vocals_wav, _device(opt), pitch_method)
         pitch.save(curve, pitch_file)
         pitch_meta.write_text(json.dumps({"method": pitch_method}), encoding="utf-8")
 
     if usdb_chart is not None:
-        return _finish_usdb(opt, p, usdb_chart, usdb_hit_id, song_dir, src, yt, tags, artist,
-                            title, duration_s, curve, pitch_file, original_wav, inst_wav,
-                            vocals_wav, cached, force, video_job)
+        chart_notes = [(n.t, n.d, n.pitch, n.type)
+                       for tr in usdb_chart.tracks for n in tr.notes()]
+        chart_fit = usdb.align_offset(chart_notes, curve.hz, curve.confidence, curve.hop_ms)
+        mismatch = _usdb_recording_mismatch(usdb_chart, duration_s, chart_fit, opt.source)
+        if mismatch and opt.usdb_id is None:
+            p.warn(f"USDB chart #{usdb_hit_id} does not fit this recording ({mismatch}); "
+                   "generating lyrics and notes from this recording instead")
+        else:
+            if mismatch:
+                p.warn(f"the selected USDB chart #{usdb_hit_id} may use another recording "
+                       f"({mismatch}); keeping the chart you selected")
+            return _finish_usdb(opt, p, usdb_chart, usdb_hit_id, song_dir, src, yt, tags, artist,
+                                title, duration_s, curve, pitch_file, original_wav, inst_wav,
+                                vocals_wav, cached, force, video_job, chart_fit)
 
     # 6. Lyrics
     p.step("lyrics")
@@ -265,9 +284,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     # or installing WhisperX after a fallback run, realigns.
     wanted = opt.aligner if opt.aligner != "auto" else (
         "whisperx" if _installed("whisperx") else "voicing")
-    # Version of the WhisperX path: 2 finds where each line is sung first.
-    if wanted == "whisperx":
-        wanted = "whisperx-anchored-2"
+    wanted = ALIGNMENT_METHODS[wanted]
     fit_file = cache / "lyrics_fit.json"
     timed = (_load_alignment(align_file, lyrics_key, wanted)
              if cached("align", align_file) else None)
@@ -278,7 +295,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
             if fit_info.get("lyrics_key") == lyrics_key and fit_info.get("source"):
                 choice = LyricsChoice(choice.lines, fit_info["source"])
     else:
-        method = "voicing"
+        method = ALIGNMENT_METHODS["voicing"]
         fit_info = {}
         if opt.aligner in ("auto", "whisperx"):
             try:
@@ -500,15 +517,45 @@ def _usdb_chart(opt: ImportOptions, artist: str, title: str, cache: Path, p: Pro
         return None, None
 
 
+def _usdb_recording_mismatch(chart: SongMap, duration_s: float,
+                             fit: tuple[int, float, float], source: str) -> str | None:
+    """Reject obvious recording/version mismatches in automatic chart lookup.
+
+    A title/main-artist match does not distinguish a radio edit from an extended
+    remix or a version with an extra singer. A constant shift cannot fix that.
+    Explicitly selected charts are still kept, with this reason shown as a warning.
+    """
+    shift, best, unshifted = fit
+    applied = shift if best >= 0.2 and best >= unshifted + 0.03 else 0
+    duration_ms = int(duration_s * 1000)
+    notes = [n for tr in chart.tracks for n in tr.notes()]
+    total = sum(n.d for n in notes)
+    outside = sum(n.d - max(0, min(duration_ms, n.end + applied) - max(0, n.t + applied))
+                  for n in notes)
+    if total and outside > max(2000, total * 0.05):
+        return f"{outside / total:.0%} of its lyric time falls outside the audio"
+
+    # An exact video ID is stronger evidence than a noisy separated pitch curve.
+    video_tag = chart.meta.get("ultrastar_video_tag", "")
+    original_videos = usdb.youtube_ids(f"#VIDEO:{video_tag}") if video_tag else []
+    same_video = youtube.video_key(source) in {f"youtube:{vid}" for vid in original_videos}
+    pitched_ms = sum(n.d for n in notes if n.type in ("normal", "golden"))
+    if not same_video and pitched_ms >= 2000 and best < 0.4:
+        return f"only {best:.0%} of pitched note time matches the singer"
+    return None
+
+
 def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path, yt, tags,
                  artist: str, title: str, duration_s: float, curve, pitch_file: Path,
                  original_wav: Path, inst_wav: Path, vocals_wav: Path, cached, force,
-                 video_job: _Job | None = None) -> Path:
+                 video_job: _Job | None = None,
+                 chart_fit: tuple[int, float, float] | None = None) -> Path:
     """Lines a USDB chart up with the imported recording and writes the song."""
     p.step("lyrics", f"from USDB chart #{song_id}", cached=True)
     p.step("align", "matching the chart to this recording")
     notes = [(n.t, n.d, n.pitch, n.type) for tr in chart.tracks for n in tr.notes()]
-    shift, best, unshifted = usdb.align_offset(notes, curve.hz, curve.confidence, curve.hop_ms)
+    shift, best, unshifted = (chart_fit if chart_fit is not None else
+                             usdb.align_offset(notes, curve.hz, curve.confidence, curve.hop_ms))
     if best >= 0.2 and best >= unshifted + 0.03:
         applied = shift
     else:
@@ -693,9 +740,13 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
             hit = None
         if hit:
             if hit.synced:
-                return LyricsChoice(parse_lrc(hit.synced), f"lrclib:{hit.id}:synced")
+                lines = parse_lrc(hit.synced)
+                if lines:
+                    return LyricsChoice(lines, f"lrclib:{hit.id}:synced")
             if hit.plain:
-                return LyricsChoice(parse_plain(hit.plain), f"lrclib:{hit.id}:plain")
+                lines = parse_plain(hit.plain)
+                if lines:
+                    return LyricsChoice(lines, f"lrclib:{hit.id}:plain")
     # e) YouTube creator subtitles, then auto captions
     if yt and yt.subtitles:
         # With an explicit --lang, captions in another language would be aligned

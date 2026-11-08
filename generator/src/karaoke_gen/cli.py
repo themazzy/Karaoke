@@ -50,7 +50,12 @@ def _cmd_import(args, argv: list[str]) -> int:
         return 2
     except Exception as e:  # report every failure to the game as an event
         log.exception("import failed")
-        p.error(f"{type(e).__name__}: {e}", log=str(log_path))
+        message = f"{type(e).__name__}: {e}"
+        if any(hint in str(e).lower() for hint in ("cuda error", "cuda out of memory", "cublas")):
+            message = ("Graphics-card processing failed. Restart the game and choose CPU in "
+                       "Settings > General > Import processing before retrying. "
+                       "Completed steps are cached; the failed step will be retried safely.")
+        p.error(message, log=str(log_path))
         _failure_hint(args, log_path)
         if args.debug:
             raise
@@ -143,7 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--model", help="separation model file name (audio-separator)")
     imp.add_argument("--pitch", choices=["auto", "crepe", "pyin"], default="auto")
     imp.add_argument("--aligner", choices=["auto", "whisperx", "voicing"], default="auto")
-    imp.add_argument("--device", help="cuda or cpu (default: cuda when available)")
+    imp.add_argument("--device", choices=["cpu", "cuda"], default="cpu",
+                     help="processing device (default: cpu; cuda explicitly opts into GPU use)")
     imp.add_argument("--no-ultrastar", action="store_true", help="do not write song.txt")
     imp.add_argument("--force", nargs="*", metavar="STEP",
                      choices=["decode", "separate", "pitch", "align", "encode"],

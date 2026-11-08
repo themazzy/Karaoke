@@ -1,3 +1,5 @@
+import pytest
+
 from karaoke_gen import lrclib, ultrastar
 from karaoke_gen.chart import Line, Note, SongMap, Track
 from karaoke_gen.youtube import guess_artist_title
@@ -92,3 +94,29 @@ def test_ultrastar_export_applies_offset(tmp_path):
     a, b = song.tracks[0].notes(), back.tracks[0].notes()
     assert all(abs((x.t + 500) - y.t) <= 13 and abs(x.d - y.d) <= 26
                for x, y in zip(a, b, strict=True))
+
+
+def test_ultrastar_export_preserves_duet_parts(tmp_path):
+    song = sample_song()
+    song.tracks[0].singer = "Anna"
+    song.tracks.append(Track("Ben", [Line(500, 1200, [Note(500, 700, 65, "Hello")])]))
+    song.audio["offset_ms"] = 200
+    path = tmp_path / "duet.txt"
+    ultrastar.export(song, path)
+    back = ultrastar.load(path)
+    assert [t.singer for t in back.tracks] == ["Anna", "Ben"]
+    for original, exported in zip(song.tracks, back.tracks, strict=True):
+        assert [(n.text, n.pitch, n.type) for n in exported.notes()] == [
+            (n.text, n.pitch, n.type) for n in original.notes()]
+        assert all(abs(a.t + 200 - b.t) <= 13
+                   for a, b in zip(original.notes(), exported.notes(), strict=True))
+    ultrastar.export(song, path, track=1)
+    assert len(ultrastar.load(path).tracks) == 1
+    assert ultrastar.load(path).tracks[0].notes()[0].text == "Hello"
+
+
+@pytest.mark.parametrize("bpm,gap", [("0", "0"), ("-1", "0"), ("nan", "0"),
+                                     ("300", "inf")])
+def test_ultrastar_rejects_invalid_timing(bpm, gap):
+    with pytest.raises(ValueError, match="BPM"):
+        ultrastar.parse(f"#BPM:{bpm}\n#GAP:{gap}\n: 0 4 0 hello\nE\n")

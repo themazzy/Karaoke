@@ -73,6 +73,7 @@ func _ready() -> void:
 		box.add_theme_constant_override("separation", 4)
 		col.add_child(box)
 		var hw: Control = NoteHighway.new()
+		hw.lines = lane.lines
 		for p in lane.players:
 			var sg := {"scorer": p.scorer, "trail": p.trail, "color": p.color, "now": NAN, "last": NAN}
 			p["pointer"] = sg

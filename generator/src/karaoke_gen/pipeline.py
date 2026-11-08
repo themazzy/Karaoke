@@ -42,7 +42,7 @@ class ImportOptions:
     separation_model: str | None = None
     pitch_method: str = "auto"  # auto | crepe | pyin
     aligner: str = "auto"  # auto | whisperx | voicing
-    device: str | None = "cpu"
+    device: str | None = None  # None: cuda when available
     ultrastar: bool = True
     usdb: bool = True  # look for a hand-made chart on USDB first (needs a login)
     usdb_id: int | None = None  # use this USDB chart
@@ -64,7 +64,7 @@ def safe_name(text: str) -> str:
 def _device(opt: ImportOptions) -> str:
     if opt.device:
         return opt.device
-    return "cpu"
+    return "cuda" if separate.gpu_available() else "cpu"
 
 
 def _read_tags(path: Path) -> dict:

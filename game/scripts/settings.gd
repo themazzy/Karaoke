@@ -15,8 +15,8 @@ var uv_command := "uv"
 ## Optional Netscape cookies.txt selected explicitly for YouTube sign-in.
 ## Only this path is stored; cookie contents stay in the private file.
 var youtube_cookies_file := ""
-## CPU imports avoid competing with the game and other apps for the graphics card.
-var import_device := "cpu"
+## "cuda" (graphics card, default) or "cpu" (slower, for GPU or driver trouble).
+var import_device := "cuda"
 var difficulty := 1
 ## Player 1's input device (see player_devices); kept for older code.
 var mic_device: String:
@@ -81,9 +81,10 @@ func load_settings() -> void:
 	songs_dir = cfg.get_value("paths", "songs_dir", repo.path_join("Songs"))
 	uv_command = cfg.get_value("paths", "uv_command", "uv")
 	youtube_cookies_file = str(cfg.get_value("youtube", "cookies_file", ""))
-	import_device = str(cfg.get_value("import", "device", "cpu"))
+	# "processing" replaces the earlier "device" key, whose CPU default is not kept.
+	import_device = str(cfg.get_value("import", "processing", "cuda"))
 	if import_device not in ["cpu", "cuda"]:
-		import_device = "cpu"
+		import_device = "cuda"
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)
 	var old_device: String = cfg.get_value("audio", "mic_device", "")
 	var old_delay := clampi(cfg.get_value("audio", "mic_latency_ms", 60), 0, 1000)
@@ -114,7 +115,7 @@ func save_settings() -> void:
 	cfg.set_value("paths", "songs_dir", songs_dir)
 	cfg.set_value("paths", "uv_command", uv_command)
 	cfg.set_value("youtube", "cookies_file", youtube_cookies_file)
-	cfg.set_value("import", "device", import_device)
+	cfg.set_value("import", "processing", import_device)
 	cfg.set_value("game", "difficulty", difficulty)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
 	cfg.set_value("audio", "guide_volume", guide_volume)

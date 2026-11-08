@@ -7,13 +7,13 @@ import numpy as np
 from karaoke_gen import cli, diagnostics, pipeline, pitch, separate
 
 
-def test_imports_default_to_cpu_without_probing_gpu(monkeypatch, tmp_path):
-    monkeypatch.setattr(separate, "gpu_available", lambda: (_ for _ in ()).throw(
-        AssertionError("default import must not select a GPU")))
-    assert cli.build_parser().parse_args(["import", "song.wav"]).device == "cpu"
+def test_imports_default_to_gpu_when_available(monkeypatch, tmp_path):
+    assert cli.build_parser().parse_args(["import", "song.wav"]).device is None
+    monkeypatch.setattr(separate, "gpu_available", lambda: True)
+    assert pipeline._device(pipeline.ImportOptions("song.wav", tmp_path)) == "cuda"
+    monkeypatch.setattr(separate, "gpu_available", lambda: False)
     assert pipeline._device(pipeline.ImportOptions("song.wav", tmp_path)) == "cpu"
-    assert pipeline._device(pipeline.ImportOptions("song.wav", tmp_path, device=None)) == "cpu"
-    assert pipeline._device(pipeline.ImportOptions("song.wav", tmp_path, device="cuda")) == "cuda"
+    assert pipeline._device(pipeline.ImportOptions("song.wav", tmp_path, device="cpu")) == "cpu"
 
 
 def test_gpu_separation_bounds_roformer_windows(tmp_path, monkeypatch):

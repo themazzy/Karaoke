@@ -21,10 +21,9 @@ accepts a private exported `cookies.txt` file. See the
 [export instructions](../generator/README.md#youtube-asks-you-to-sign-in).
 Keep that file private; clearing the setting turns sign-in use off.
 
-Imports use **CPU processing** by default to keep model inference off the graphics
-card. This is slower. Settings → General → **Import processing** can explicitly
-enable GPU processing. After a GPU/driver failure, restart the game and keep CPU
-selected; completed import steps can be reused. The 2D game uses Godot's
+Imports use the **graphics card (GPU)** by default. If an import fails with a
+GPU or driver error, choose **CPU** in Settings → Import processing (slower)
+and retry; completed import steps are reused. The 2D game uses Godot's
 Compatibility renderer instead of Forward+.
 
 ## Singing

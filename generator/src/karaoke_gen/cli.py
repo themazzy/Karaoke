@@ -148,8 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--model", help="separation model file name (audio-separator)")
     imp.add_argument("--pitch", choices=["auto", "crepe", "pyin"], default="auto")
     imp.add_argument("--aligner", choices=["auto", "whisperx", "voicing"], default="auto")
-    imp.add_argument("--device", choices=["cpu", "cuda"], default="cpu",
-                     help="processing device (default: cpu; cuda explicitly opts into GPU use)")
+    imp.add_argument("--device", choices=["cpu", "cuda"], default=None,
+                     help="processing device (default: cuda when available, else cpu)")
     imp.add_argument("--no-ultrastar", action="store_true", help="do not write song.txt")
     imp.add_argument("--force", nargs="*", metavar="STEP",
                      choices=["decode", "separate", "pitch", "align", "encode"],

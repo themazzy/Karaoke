@@ -15,7 +15,10 @@ var difficulty := 1
 var mic_device := ""
 ## How late the microphone signal arrives, in ms. Shifts scoring earlier.
 var mic_latency_ms := 60
+## Play the separated original vocal along with the backing track.
 var guide_vocal := false
+## Its volume when on, 0..100 %.
+var guide_volume := 40
 
 
 func _ready() -> void:
@@ -43,6 +46,7 @@ func load_settings() -> void:
 	mic_device = cfg.get_value("audio", "mic_device", "")
 	mic_latency_ms = cfg.get_value("audio", "mic_latency_ms", 60)
 	guide_vocal = cfg.get_value("audio", "guide_vocal", false)
+	guide_volume = clampi(cfg.get_value("audio", "guide_volume", 40), 0, 100)
 
 
 func save_settings() -> void:
@@ -54,6 +58,7 @@ func save_settings() -> void:
 	cfg.set_value("audio", "mic_device", mic_device)
 	cfg.set_value("audio", "mic_latency_ms", mic_latency_ms)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
+	cfg.set_value("audio", "guide_volume", guide_volume)
 	cfg.save(PATH)
 
 

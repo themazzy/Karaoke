@@ -208,6 +208,14 @@ func test_app_smoke() -> void:
 	if settings == null:
 		return
 	settings.songs_dir = ProjectSettings.globalize_path(FIXTURES)
+	var old_vol: int = settings.guide_volume
+	settings.guide_volume = 55
+	settings.save_settings()
+	settings.guide_volume = 0
+	settings.load_settings()
+	check(settings.guide_volume == 55, "original vocal volume is saved (%d)" % settings.guide_volume)
+	settings.guide_volume = old_vol
+	settings.songs_dir = ProjectSettings.globalize_path(FIXTURES)
 	var main: Control = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await get_tree().process_frame
@@ -218,6 +226,14 @@ func test_app_smoke() -> void:
 	await get_tree().process_frame
 	check(main.screen is SingScreen, "Sing opens the sing screen")
 	var sing = main.screen
+	var guide_was: bool = settings.guide_vocal
+	var vol_was: int = settings.guide_volume
+	settings.guide_volume = 95
+	sing.change_guide_volume(10)
+	check(settings.guide_vocal and settings.guide_volume == 100, "+ turns the original vocals on and clamps at 100 %")
+	settings.guide_vocal = guide_was
+	settings.guide_volume = vol_was
+	settings.save_settings()
 	# The fixture is 2 s long, plus a 1 s lead-in.
 	var saw_line := false
 	var last_scored := NAN

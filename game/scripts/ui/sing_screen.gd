@@ -1,7 +1,7 @@
 extends Control
 ## Plays a song: video (or cover) behind, the instrumental, an optional guide
 ## vocal, the note highway of the current line and its lyrics, and the score.
-## Esc pauses, V toggles the guide vocal.
+## Esc pauses, V toggles the original vocals, - and + change their volume.
 
 const Main := preload("res://scripts/ui/main.gd")
 const NoteHighway := preload("res://scripts/ui/note_highway.gd")
@@ -103,7 +103,7 @@ func _ready() -> void:
 		_guide = _player(vocals)
 		_set_guide(Settings.guide_vocal)
 	if _hint_left <= 0.0:
-		_show_hint("Esc pause   ·   V guide vocal", 5.0)
+		_show_hint("Esc pause   ·   V original vocals   ·   - / + their volume", 5.0)
 	get_tree().create_timer(LEAD_IN_S).timeout.connect(_start)
 
 
@@ -150,7 +150,7 @@ func _build_pause_panel() -> void:
 	box.add_child(Main.big_label("Paused", 48, Main.ACCENT))
 	for item in [["Resume", func(): set_paused(false)],
 			["Restart", func(): app.show_sing(SongMap.load_dir(song.dir))],
-			["Toggle guide vocal (V)", func(): _set_guide(not Settings.guide_vocal, true)],
+			["Original vocals on/off (V)", func(): _set_guide(not Settings.guide_vocal, true)],
 			["Back to songs", func(): app.show_library(song.dir)]]:
 		var b := Button.new()
 		b.text = item[0]
@@ -311,10 +311,21 @@ func _set_guide(on: bool, save := false) -> void:
 	if save:
 		Settings.save_settings()
 	if _guide:
-		_guide.volume_db = -6.0 if on else -80.0
-		_show_hint("Guide vocal " + ("on" if on else "off"), 2.0)
+		_apply_guide_volume()
+		_show_hint("Original vocals " + ("%d %%" % Settings.guide_volume if on else "off"), 2.0)
 	elif on:
 		_show_hint("This song has no separated vocal track.", 3.0)
+
+
+func change_guide_volume(step: int) -> void:
+	## Turns the original vocals on if needed and nudges their volume.
+	Settings.guide_volume = clampi(Settings.guide_volume + step, 5, 100)
+	_set_guide(true, true)
+
+
+func _apply_guide_volume() -> void:
+	if _guide:
+		_guide.volume_db = linear_to_db(Settings.guide_volume / 100.0) if Settings.guide_vocal else -80.0
 
 
 func set_paused(on: bool) -> void:
@@ -340,6 +351,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			app.show_library(song.dir)
 		else:
 			set_paused(not _paused)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not _paused \
+			and event.keycode in [KEY_MINUS, KEY_EQUAL, KEY_PLUS, KEY_KP_SUBTRACT, KEY_KP_ADD]:
+		var up: bool = event.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD]
+		change_guide_volume(10 if up else -10)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_toggle_guide") and not _paused:
 		_set_guide(not Settings.guide_vocal, true)

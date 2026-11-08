@@ -9,6 +9,8 @@ var _uv: LineEdit
 var _mic: OptionButton
 var _latency: SpinBox
 var _guide: CheckBox
+var _guide_vol: HSlider
+var _guide_vol_label: Label
 var _dir_dialog: FileDialog
 var _dir_target: LineEdit
 
@@ -39,8 +41,23 @@ func _init() -> void:
 	_latency.tooltip_text = "Raise it if hits register late, lower it if they register early."
 	_row(grid, "Mic delay", _latency)
 	_guide = CheckBox.new()
-	_guide.text = "Play the original singer quietly (V while singing)"
-	_row(grid, "Guide vocal", _guide)
+	_guide.text = "Keep the original singer in the music (V while singing)"
+	_row(grid, "Original vocals", _guide)
+	var vol_row := HBoxContainer.new()
+	vol_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_guide_vol = HSlider.new()
+	_guide_vol.min_value = 5
+	_guide_vol.max_value = 100
+	_guide_vol.step = 5
+	_guide_vol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_guide_vol.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_guide_vol.custom_minimum_size.y = 32
+	_guide_vol_label = Label.new()
+	_guide_vol_label.custom_minimum_size.x = 110
+	_guide_vol.value_changed.connect(func(v): _guide_vol_label.text = "%d %%" % int(v))
+	vol_row.add_child(_guide_vol)
+	vol_row.add_child(_guide_vol_label)
+	_row(grid, "Their volume", vol_row)
 	_dir_dialog = FileDialog.new()
 	_dir_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	_dir_dialog.access = FileDialog.ACCESS_FILESYSTEM
@@ -65,6 +82,8 @@ func open() -> void:
 			_mic.select(i)
 	_latency.value = Settings.mic_latency_ms
 	_guide.button_pressed = Settings.guide_vocal
+	_guide_vol.value = maxi(5, Settings.guide_volume)
+	_guide_vol_label.text = "%d %%" % int(_guide_vol.value)
 	popup_centered()
 
 
@@ -75,6 +94,7 @@ func _save() -> void:
 	Settings.mic_device = "" if _mic.selected <= 0 else _mic.get_item_text(_mic.selected)
 	Settings.mic_latency_ms = int(_latency.value)
 	Settings.guide_vocal = _guide.button_pressed
+	Settings.guide_volume = int(_guide_vol.value)
 	Settings.save_settings()
 	Settings.apply_mic_device()
 	saved.emit()

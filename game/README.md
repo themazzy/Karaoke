@@ -23,8 +23,9 @@ folders, the uv command, the microphone and its delay in **Settings**.
 - Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
 - Gold notes are worth double, grey outlined notes are freestyle (not scored),
   purple rap notes only need a voice.
-- **Esc** pauses (resume, restart, guide vocal, back), **V** toggles the guide
-  vocal (the original singer, quietly).
+- **Esc** pauses (resume, restart, original vocals, back). **V** turns the original
+  singer's voice on or off (the separated vocal track, mixed under the music);
+  **-** and **+** change its volume. Settings has the same switch and a volume slider.
 - If hits seem to register late, raise **Mic delay** in Settings; lower it if early.
 
 ## Code

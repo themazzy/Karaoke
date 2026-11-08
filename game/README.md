@@ -30,10 +30,24 @@ folders, the uv command, the microphone and its delay in **Settings**.
 - Songs marked **USDB** use a hand-made chart from usdb.animux.de. Enter your free USDB
   login in Settings → General (it is stored only on this PC); without it, songs are
   charted automatically.
-- If hits seem to register late, raise **Mic delay** in Settings; lower it if early.
+- Lyrics fill with colour smoothly through each syllable as it is sung.
+- If hits seem to register late, raise **Mic delay** in Settings (or press
+  **Calibrate…**); lower it if early.
 
-## Microphone (Settings → Microphone)
+## Microphones (Settings → Microphones)
 
+- **Input device**: the sound input the mics are plugged into. Godot records from
+  one device at a time, so two singers share it: **2 singers** puts player 1 on
+  the left channel and player 2 on the right. Two wired mics need a stereo
+  Y-splitter (one stereo plug, two mic sockets) or a receiver/interface with a
+  stereo output; two separate USB mics will not work together.
+- Each player has a name, a channel, a noise gate and a live meter. The library's
+  bottom bar switches between 1 and 2 singers; in a duet, choose who sings which
+  part (or both the same part).
+- **Calibrate…** (about 20 s): stay quiet (sets each noise gate a few dB above the
+  room noise), listen to clicks from the speakers (measures the mic delay,
+  TV and Moonlight included), then sing (checks every mic hears its singer and
+  that the two channels really are different). Press Save to keep the result.
 - **Low-cut filter**: always on, removes hum and rumble below 90 Hz.
 - **Noise gate**: anything quieter counts as silence. The live level meter shows
   where you are; set the gate just above your level when you are quiet.

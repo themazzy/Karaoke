@@ -133,18 +133,27 @@ func cover_path() -> String:
 
 
 func end_ms() -> int:
-	return lines[-1].end_ms if not lines.is_empty() else 0
+	## End of the last line of any part.
+	var e := 0
+	for p in parts:
+		if not p.lines.is_empty():
+			e = maxi(e, int(p.lines[-1].end_ms))
+	return e
 
 
 func line_at(time_ms: float, hint := 0) -> int:
+	return find_line(lines, time_ms, hint)
+
+
+static func find_line(in_lines: Array, time_ms: float, hint := 0) -> int:
 	## Index of the line to show at time_ms: the current one, or the next one
 	## during a pause. -1 after the last line. `hint` speeds up forward scans.
-	var i := clampi(hint, 0, lines.size())
-	while i > 0 and time_ms < lines[i - 1].end_ms:
+	var i := clampi(hint, 0, in_lines.size())
+	while i > 0 and time_ms < in_lines[i - 1].end_ms:
 		i -= 1
-	while i < lines.size() and time_ms >= lines[i].end_ms:
+	while i < in_lines.size() and time_ms >= in_lines[i].end_ms:
 		i += 1
-	return i if i < lines.size() else -1
+	return i if i < in_lines.size() else -1
 
 
 static func line_text(line: Dictionary) -> String:

@@ -1,6 +1,7 @@
 extends Control
 ## One lyric line as note bars (time left to right, pitch bottom to top), a
-## cursor, the parts already hit, and the trail of the sung pitch.
+## cursor, the parts already hit, and the trail of each singer's pitch. With
+## two singers on the same part, each one's hits fill half of the note bar.
 
 const Main := preload("res://scripts/ui/main.gd")
 const COLORS := {
@@ -9,13 +10,12 @@ const COLORS := {
 }
 const MIN_RANGE := 11  # semitones shown at least
 
-var scorer: Scorer
+## Singers drawn here: {scorer: Scorer, trail: Array, color: Color}.
+var singers: Array = []
 var line: Dictionary = {}
 var line_index := -1
 var time_ms := 0.0  # chart time of the music
 var score_ms := 0.0  # chart time the mic is being scored at
-## [Vector2(t_ms, midi)] sung pitch, already moved next to the target octave.
-var trail: Array = []
 
 var _lo := 60
 var _hi := 72
@@ -26,7 +26,8 @@ var _t1 := 1.0
 func set_line(new_line: Dictionary, index: int) -> void:
 	line = new_line
 	line_index = index
-	trail.clear()
+	for sg in singers:
+		sg.trail.clear()
 	if line.is_empty():
 		return
 	var lo := 999
@@ -82,14 +83,25 @@ func _draw() -> void:
 			_bar(r, Color(c, 0.0), c, 2)
 			continue
 		_bar(r, Color(c, 0.28), Color(c, 0.7), 2)
-		if scorer:
-			for run in scorer.note_state(line_index, j).runs:
+		var k := singers.size()
+		for si in k:
+			var hit_c: Color = c.lightened(0.15) if k == 1 else c.lerp(singers[si].color, 0.45)
+			var hh := bar_h / k
+			for run in singers[si].scorer.note_state(line_index, j).runs:
 				var a := x_of(run[0])
 				var b := x_of(run[1])
-				_bar(Rect2(a, r.position.y, maxf(2.0, b - a), bar_h), c.lightened(0.15), Color(0, 0, 0, 0), 0)
+				_bar(Rect2(a, r.position.y + hh * si, maxf(2.0, b - a), hh), hit_c, Color(0, 0, 0, 0), 0)
 		if n.type == "golden" and time_ms >= n.t and time_ms < n.t + n.d:
 			_bar(r.grow(4), Color(0, 0, 0, 0), Color(Main.GOLD, 0.9), 3)
-	# Sung pitch trail: dots joined while continuous.
+	for sg in singers:
+		_trail(sg.trail, sg.color)
+	# Cursor at the music time.
+	var cx := clampf(x_of(time_ms), 0.0, size.x)
+	draw_line(Vector2(cx, 0), Vector2(cx, size.y), Color(Main.ACCENT, 0.9), 3.0)
+
+
+func _trail(trail: Array, color: Color) -> void:
+	# Sung pitch: dots joined while continuous, a bigger dot at the newest one.
 	var prev := Vector2.INF
 	var prev_t := -INF
 	for p in trail:
@@ -97,14 +109,11 @@ func _draw() -> void:
 			continue
 		var pt := Vector2(x_of(p.x), y_of(clampf(p.y, _lo - 0.5, _hi + 0.5)))
 		if prev != Vector2.INF and p.x - prev_t < 120.0:
-			draw_line(prev, pt, Color(1, 1, 1, 0.85), 4.0, true)
+			draw_line(prev, pt, Color(color, 0.85), 4.0, true)
 		prev = pt
 		prev_t = p.x
 	if prev != Vector2.INF and score_ms - prev_t < 120.0:
-		draw_circle(prev, 9.0, Color.WHITE)
-	# Cursor at the music time.
-	var cx := clampf(x_of(time_ms), 0.0, size.x)
-	draw_line(Vector2(cx, 0), Vector2(cx, size.y), Color(Main.ACCENT, 0.9), 3.0)
+		draw_circle(prev, 9.0, color)
 
 
 func _bar(r: Rect2, fill: Color, border: Color, width: int) -> void:

@@ -1,29 +1,39 @@
 extends Control
 ## Plays a song: video (or cover) behind, the instrumental, an optional guide
-## vocal, the note highway of the current line and its lyrics, and the score.
+## vocal, and for each part being sung a lane with the note highway of the
+## current line and its lyrics. One or two players, each on their own mic and
+## with their own score; in a duet each player can take a different part.
 ## Esc pauses, V toggles the original vocals, - and + change their volume.
 
 const Main := preload("res://scripts/ui/main.gd")
 const NoteHighway := preload("res://scripts/ui/note_highway.gd")
+const LyricLine := preload("res://scripts/ui/lyric_line.gd")
+const PLAYER_COLORS := [Color("#7df9c8"), Color("#ff9f43")]
 const LEAD_IN_S := 1.0
 const TRAIL_KEEP_MS := 15000.0
 
 var app  # main.gd
 var song: SongMap
+## Part sung by each player (index into song.parts); set before _ready.
+## Empty: every player sings the song's selected part.
+var parts: Array = []
 
-var scorer := Scorer.new()
+## Per player: {name, color, voice: int, scorer, trail, lane, label}
+var players: Array = []
+## Per part on screen: {part, lines, line, hint, highway, now, next, players}
+var lanes: Array = []
+## Player 1's scorer and lane 1's line, for tests and single-player code.
+var scorer: Scorer:
+	get: return players[0].scorer if not players.is_empty() else null
+var _line: int:
+	get: return lanes[0].line if not lanes.is_empty() else -1
 var _music: AudioStreamPlayer
 var _guide: AudioStreamPlayer
 var _video: VideoStreamPlayer
-var _highway: Control
-var _lyric_now: RichTextLabel
-var _lyric_next: Label
-var _score_label: Label
+var _scores_box: HBoxContainer
 var _hint: Label
 var _pause_panel: Control
-var _line := -1
-var _line_hint := 0
-var _lyric_key := ""
+var _all_done := false
 var _started := false
 var _paused := false
 var _ended := false
@@ -51,41 +61,44 @@ func _ready() -> void:
 	name_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(name_label)
-	_score_label = Main.big_label("0", 56, Main.GOLD)
-	head.add_child(_score_label)
+	_scores_box = HBoxContainer.new()
+	_scores_box.add_theme_constant_override("separation", 40)
+	head.add_child(_scores_box)
 
-	_highway = NoteHighway.new()
-	_highway.scorer = scorer
-	_highway.custom_minimum_size.y = 520
-	_highway.size_flags_vertical = SIZE_EXPAND_FILL
-	col.add_child(_highway)
-
-	var lyrics := VBoxContainer.new()
-	lyrics.add_theme_constant_override("separation", 6)
-	col.add_child(lyrics)
-	_lyric_now = RichTextLabel.new()
-	_lyric_now.bbcode_enabled = true
-	_lyric_now.fit_content = true
-	_lyric_now.scroll_active = false
-	_lyric_now.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lyric_now.add_theme_font_size_override("normal_font_size", 58)
-	_lyric_now.add_theme_constant_override("outline_size", 10)
-	_lyric_now.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	lyrics.add_child(_lyric_now)
-	_lyric_next = Main.big_label("", 40, Main.MUTED)
-	_lyric_next.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lyric_next.add_theme_constant_override("outline_size", 8)
-	_lyric_next.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	lyrics.add_child(_lyric_next)
+	_setup_players()
+	var two_lanes := lanes.size() > 1
+	for lane in lanes:
+		var box := VBoxContainer.new()
+		box.size_flags_vertical = SIZE_EXPAND_FILL
+		box.add_theme_constant_override("separation", 4)
+		col.add_child(box)
+		var hw: Control = NoteHighway.new()
+		for p in lane.players:
+			hw.singers.append({"scorer": p.scorer, "trail": p.trail, "color": p.color})
+		hw.custom_minimum_size.y = 240 if two_lanes else 440
+		hw.size_flags_vertical = SIZE_EXPAND_FILL
+		box.add_child(hw)
+		if two_lanes:
+			var tag := Main.big_label(" ".join(lane.players.map(func(p): return p.name)), 26,
+					lane.players[0].color)
+			tag.position = Vector2(16, 8)
+			hw.add_child(tag)
+		lane.highway = hw
+		var fs := 60 if two_lanes else 84
+		lane.now = _lyric_line(fs, true)
+		box.add_child(lane.now)
+		lane.next = _lyric_line(fs, false)
+		lane.next.base_color = Main.MUTED
+		lane.next.visible = not two_lanes
+		box.add_child(lane.next)
 	_hint = Main.big_label("", 24, Main.MUTED)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lyrics.add_child(_hint)
+	col.add_child(_hint)
 	var bottom := Control.new()
-	bottom.custom_minimum_size.y = 24
+	bottom.custom_minimum_size.y = 16
 	col.add_child(bottom)
 
 	_build_pause_panel()
-	scorer.setup(song.lines, Settings.difficulty)
 
 	var music_path := song.file("instrumental")
 	if music_path == "":
@@ -105,6 +118,43 @@ func _ready() -> void:
 	if _hint_left <= 0.0:
 		_show_hint("Esc pause   ·   V original vocals   ·   - / + their volume", 5.0)
 	get_tree().create_timer(LEAD_IN_S).timeout.connect(_start)
+
+
+func _setup_players() -> void:
+	var n: int = Settings.player_count
+	if parts.is_empty():
+		for i in n:
+			parts.append(song.part)
+	for i in n:
+		var part_i: int = clampi(int(parts[i] if i < parts.size() else song.part), 0, song.parts.size() - 1)
+		var lane: Dictionary = {}
+		for l in lanes:
+			if l.part == part_i:
+				lane = l
+		if lane.is_empty():
+			lane = {"part": part_i, "lines": song.parts[part_i].lines, "line": -1, "hint": 0,
+					"players": []}
+			lanes.append(lane)
+		var sc := Scorer.new()
+		sc.setup(lane.lines, Settings.difficulty)
+		var p := {"name": Settings.player_name(i), "voice": i, "scorer": sc, "trail": [],
+				"color": Color.WHITE if n == 1 else PLAYER_COLORS[i], "lane": lane}
+		if song.is_duet():
+			p["part_name"] = song.parts[part_i].name
+		lane.players.append(p)
+		players.append(p)
+		var label := Main.big_label("0", 56 if n == 1 else 44, Main.GOLD if n == 1 else p.color)
+		if n > 1:
+			label.text = "%s  0" % p.name
+		_scores_box.add_child(label)
+		p["label"] = label
+
+
+func _lyric_line(font_size: int, wipe: bool) -> Control:
+	var l: Control = LyricLine.new()
+	l.font_size = font_size
+	l.wipe = wipe
+	return l
 
 
 func _build_background() -> void:
@@ -149,7 +199,7 @@ func _build_pause_panel() -> void:
 	panel.add_child(box)
 	box.add_child(Main.big_label("Paused", 48, Main.ACCENT))
 	for item in [["Resume", func(): set_paused(false)],
-			["Restart", func(): app.show_sing(SongMap.load_dir(song.dir))],
+			["Restart", func(): app.show_sing(SongMap.load_dir(song.dir), parts)],
 			["Original vocals on/off (V)", func(): _set_guide(not Settings.guide_vocal, true)],
 			["Back to songs", func(): app.show_library(song.dir)]]:
 		var b := Button.new()
@@ -160,6 +210,9 @@ func _build_pause_panel() -> void:
 
 
 func _exit_tree() -> void:
+	# Players and lanes point at each other: break the cycle so they are freed.
+	for lane in lanes:
+		lane.players.clear()
 	if app and app.mic:
 		app.mic.set_monitoring(false)
 
@@ -218,19 +271,27 @@ func _process(delta: float) -> void:
 			return
 	var chart_t := audio_ms() - song.offset_ms
 	var score_t: float = chart_t - Settings.mic_latency_ms - mic.window_ms * 0.5
-	scorer.feed(score_t, mic.midi)
-	_update_line(chart_t)
-	if _line >= 0:
-		var line: Dictionary = song.lines[_line]
-		_highway.time_ms = chart_t
-		_highway.score_ms = score_t
-		if not is_nan(mic.midi):
-			var target := _target_pitch(line, score_t)
-			_highway.trail.append(Vector2(score_t, Scorer.display_pitch(mic.midi, target)))
-			while _highway.trail.size() > 0 and _highway.trail[0].x < score_t - TRAIL_KEEP_MS:
-				_highway.trail.pop_front()
-		_update_lyrics(line, chart_t)
-	_score_label.text = str(scorer.score(score_t))
+	for p in players:
+		var sung: float = mic.voice(p.voice).midi
+		p.scorer.feed(score_t, sung)
+		var lane: Dictionary = p.lane
+		if lane.line >= 0 and not is_nan(sung):
+			var target := _target_pitch(lane.lines[lane.line], score_t)
+			p.trail.append(Vector2(score_t, Scorer.display_pitch(sung, target)))
+			while p.trail.size() > 0 and p.trail[0].x < score_t - TRAIL_KEEP_MS:
+				p.trail.pop_front()
+		var pts := str(p.scorer.score(score_t))
+		p.label.text = pts if players.size() == 1 else "%s  %s" % [p.name, pts]
+	var done := true
+	for lane in lanes:
+		_update_line(lane, chart_t)
+		lane.highway.time_ms = chart_t
+		lane.highway.score_ms = score_t
+		lane.now.set_time(chart_t)
+		done = done and lane.line < 0 and chart_t > 0.0
+	if done and not _all_done:
+		_all_done = true
+		_show_hint("That was the last line. Press Enter for your score.", 600.0)
 	if _video:
 		_video_check -= delta
 		if _video_check <= 0.0 or not _video_started:
@@ -238,50 +299,22 @@ func _process(delta: float) -> void:
 			_sync_video(false)
 
 
-func _update_line(chart_t: float) -> void:
-	var i := song.line_at(chart_t, _line_hint)
+func _update_line(lane: Dictionary, chart_t: float) -> void:
+	var i := SongMap.find_line(lane.lines, chart_t, lane.hint)
 	if i < 0:
-		if _line != -1:
-			_line = -1
-			_highway.set_line({}, -1)
-			_lyric_now.text = ""
-			_lyric_next.text = ""
-			_show_hint("That was the last line. Press Enter for your score.", 600.0)
+		if lane.line != -1:
+			lane.line = -1
+			lane.hint = lane.lines.size()
+			lane.highway.set_line({}, -1)
+			lane.now.set_notes([])
+			lane.next.set_notes([])
 		return
-	_line_hint = i
-	if i != _line:
-		_line = i
-		_highway.set_line(song.lines[i], i)
-		_lyric_next.text = SongMap.line_text(song.lines[i + 1]) if i + 1 < song.lines.size() else ""
-
-
-func _update_lyrics(line: Dictionary, chart_t: float) -> void:
-	# Rebuild only when a syllable starts: sung text gold, the current one pink.
-	var sung := 0
-	for n in line.notes:
-		if n.t <= chart_t:
-			sung += 1
-	var key := "%d:%d" % [_line, sung]
-	if key == _lyric_key:
-		return
-	_lyric_key = key
-	var s := ""
-	for j in line.notes.size():
-		var n: Dictionary = line.notes[j]
-		if n.text == "~":
-			continue
-		var txt: String = n.text.replace("[", "[lb]")
-		if j < sung - 1:
-			s += "[color=#ffc94d]%s[/color]" % txt
-		elif j == sung - 1 and chart_t < n.t + n.d:
-			s += "[color=#ff4f8b]%s[/color]" % txt
-		elif j < sung:
-			s += "[color=#ffc94d]%s[/color]" % txt
-		elif n.type == "freestyle":
-			s += "[i]%s[/i]" % txt
-		else:
-			s += txt
-	_lyric_now.text = s.strip_edges()
+	lane.hint = i
+	if i != lane.line:
+		lane.line = i
+		lane.highway.set_line(lane.lines[i], i)
+		lane.now.set_notes(lane.lines[i].notes)
+		lane.next.set_notes(lane.lines[i + 1].notes if i + 1 < lane.lines.size() else [])
 
 
 static func _target_pitch(line: Dictionary, t: float) -> float:
@@ -369,7 +402,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("ui_toggle_guide") and not _paused:
 		_set_guide(not Settings.guide_vocal, true)
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_accept") and _started and not _paused and _line == -1 \
+	elif event.is_action_pressed("ui_accept") and _started and not _paused and _all_done \
 			and audio_ms() - song.offset_ms > song.end_ms():
 		_finish()
 		get_viewport().set_input_as_handled()
@@ -382,8 +415,8 @@ func _show_hint(text: String, seconds: float) -> void:
 
 func _fail(text: String) -> void:
 	_ended = true
-	_lyric_now.text = "[color=#ff4f8b]%s[/color]" % text
-	_show_hint("Press Esc to go back.", 600.0)
+	_show_hint(text + "  Press Esc to go back.", 600.0)
+	_hint.add_theme_color_override("font_color", Main.ACCENT)
 	var b := Button.new()
 	b.text = "Back to songs"
 	b.pressed.connect(func(): app.show_library(song.dir))
@@ -402,4 +435,11 @@ func _finish() -> void:
 		_music.stop()
 	if _guide:
 		_guide.stop()
-	app.show_results(song, scorer.summary())
+	var results := []
+	for p in players:
+		var sum: Dictionary = p.scorer.summary()
+		sum["name"] = p.name
+		sum["color"] = p.color
+		sum["part_name"] = p.get("part_name", "")
+		results.append(sum)
+	app.show_results(song, results, parts)

@@ -8,9 +8,14 @@ extends Node
 ## The game's own music is routed through the "Music" bus, whose capture is the
 ## reference for bleed removal: what the speakers play is found in the mic signal
 ## (delay and gain estimated live) and subtracted before the pitch is detected.
-## The phone app (M3) will feed the same `pitch` values over Wi-Fi instead.
+## Each player is a MicVoice reading one channel of the same input device:
+## Godot records from one device at a time, so two mics share one receiver.
 
 signal pitch_detected(midi: float, confidence: float)
+## A new pitch value for one player (index into `voices`).
+signal voice_pitch(player: int, midi: float, confidence: float)
+## Result of measure_delay_end(): speaker-to-mic delay per player in ms, -1 if not heard.
+signal delay_measured(lags_ms: Array)
 
 const BUS := "Mic"
 const MUSIC_BUS := "Music"
@@ -23,44 +28,52 @@ const LOW_CUT_HZ := 90.0
 const MAX_LAG_MS := 500.0
 const BLOCK := 160  # 10 ms
 const ENV_SECONDS := 4.0
+## Delay calibration: longest delay searched and longest recording kept.
+const CAL_MAX_LAG_MS := 1000.0
+const CAL_SECONDS := 12.0
 ## Share of the mic signal explained by the speakers above which it counts as silence.
 const BLEED_SILENCE := 0.75
 
-## Last detected MIDI pitch, NAN while silent or unclear.
-var midi := NAN
-var confidence := 0.0
-## RMS of the last window, 0..1, for a level meter (before bleed removal).
-var level := 0.0
-## Share of the last window that was speaker sound (0..1), for diagnostics.
-var bleed := 0.0
+## One per player; player 1 is voices[0].
+var voices: Array[MicVoice] = [MicVoice.new()]
 ## Window length in ms; the detected pitch describes the middle of it.
 var window_ms := WINDOW / RATE * 1000.0
-## Quieter than this RMS counts as silence (noise gate).
-var gate_rms := 0.01
-## Subtract the game's music from the mic before detecting.
-var remove_bleed := true
+## Envelope length kept, in 10 ms blocks.
+var env_blocks := int(ENV_SECONDS * 100.0)
+## True between measure_delay_begin() and the result.
+var measuring_delay := false
+
+## Player 1's values, for single-player code and meters.
+var midi: float:
+	get: return voices[0].midi
+var confidence: float:
+	get: return voices[0].confidence
+var level: float:
+	get: return voices[0].level
+var bleed: float:
+	get: return voices[0].bleed
+var gate_rms: float:
+	get: return voices[0].gate_rms
+	set(v):
+		for vc in voices:
+			vc.gate_rms = v
+var remove_bleed: bool:
+	get: return voices[0].remove_bleed
+	set(v):
+		for vc in voices:
+			vc.remove_bleed = v
 
 var _capture: AudioEffectCapture
 var _ref_capture: AudioEffectCapture
 var _reverb: AudioEffectReverb
 var _player: AudioStreamPlayer
-var _buf := PackedFloat32Array()
 var _ref := PackedFloat32Array()
-var _since := 0
 var _decim := 3
-var _acc := 0.0
-var _acc_n := 0
 var _ref_acc := 0.0
 var _ref_acc_n := 0
-# Bleed removal state: 10 ms energy envelopes of mic and reference.
-var _env_mic := PackedFloat32Array()
 var _env_ref := PackedFloat32Array()
-var _blk_mic := 0.0
 var _blk_ref := 0.0
-var _blk_n := 0
 var _blk_ref_n := 0
-var _lag := -1  # samples at 16 kHz, -1 = unknown
-var _lag_check := 0
 var _monitor_db := -80.0
 # The DSP runs on a worker thread so the game's frames stay smooth.
 var _threaded := false
@@ -70,6 +83,8 @@ var _qlock := Mutex.new()
 var _q_mic := PackedVector2Array()
 var _q_ref := PackedVector2Array()
 var _quit := false
+# Delay calibration requests for the worker: 1 = start recording, 2 = finish.
+var _cal_request := 0
 
 
 func _ready() -> void:
@@ -95,6 +110,10 @@ func _setup_buses() -> void:
 	AudioServer.add_bus_effect(idx, hp)
 	_capture = AudioEffectCapture.new()
 	AudioServer.add_bus_effect(idx, _capture)
+	# Two mics on one receiver arrive hard left and right: hear both in the middle.
+	var mono := AudioEffectStereoEnhance.new()
+	mono.pan_pullout = 0.0
+	AudioServer.add_bus_effect(idx, mono)
 	_reverb = AudioEffectReverb.new()
 	_reverb.room_size = 0.55
 	_reverb.damping = 0.6
@@ -120,18 +139,44 @@ static func _bus(bus_name: String) -> int:
 	return idx
 
 
+func configure(channels: Array, gates_db: Array) -> void:
+	## One voice per entry: its input channel (MicVoice.Channel) and noise gate.
+	_qlock.lock()
+	var keep_bleed := remove_bleed
+	var out: Array[MicVoice] = []
+	for i in channels.size():
+		var v: MicVoice = voices[i] if i < voices.size() else MicVoice.new()
+		if v.channel != int(channels[i]):
+			v = MicVoice.new()  # fresh buffers: the old ones hold another signal
+			v.channel = int(channels[i])
+		v.gate_rms = db_to_linear(float(gates_db[i] if i < gates_db.size() else -40))
+		v.remove_bleed = keep_bleed
+		out.append(v)
+	voices = out
+	_qlock.unlock()
+
+
 func apply_settings() -> void:
-	## Reads gate, bleed removal and monitoring levels from Settings.
+	## Reads players, gates, bleed removal and monitoring levels from Settings.
 	var s = get_node_or_null("/root/Settings")
 	if s == null:
 		return
-	gate_rms = db_to_linear(float(s.mic_gate_db))
+	var channels := []
+	var gates := []
+	for i in s.player_count:
+		channels.append(s.player_channel(i))
+		gates.append(s.player_gates[i])
+	configure(channels, gates)
 	remove_bleed = s.remove_bleed
 	_monitor_db = linear_to_db(maxf(s.monitor_volume / 100.0, 0.0001)) if s.monitor else -80.0
 	if _reverb:
 		var wet: float = s.monitor_reverb / 100.0
 		_reverb.wet = wet * 0.6
 		_reverb.dry = 1.0 - wet * 0.3
+
+
+func voice(i: int) -> MicVoice:
+	return voices[clampi(i, 0, voices.size() - 1)]
 
 
 func set_monitoring(on: bool) -> void:
@@ -160,7 +205,7 @@ func _process(_delta: float) -> void:
 		ref = _ref_capture.get_buffer(_ref_capture.get_frames_available())
 	var frames := _capture.get_frames_available()
 	var m := _capture.get_buffer(frames) if frames > 0 else PackedVector2Array()
-	if ref.is_empty() and m.is_empty():
+	if ref.is_empty() and m.is_empty() and _cal_request == 0:
 		return
 	_qlock.lock()
 	_q_ref.append_array(ref)
@@ -179,12 +224,62 @@ func _worker() -> void:
 		var m := _q_mic
 		_q_ref = PackedVector2Array()
 		_q_mic = PackedVector2Array()
-		_qlock.unlock()
+		_handle_calibration()
 		if not ref.is_empty():
 			feed_reference(ref)
 		if not m.is_empty():
 			feed_stereo(m)
+		_qlock.unlock()
 
+
+# --- Delay calibration -------------------------------------------------------
+
+func measure_delay_begin() -> void:
+	## Starts recording mic and speaker envelopes from scratch. Play something
+	## with sharp, irregular clicks through the Music bus, then call
+	## measure_delay_end(); delay_measured follows.
+	_cal_request = 1
+	measuring_delay = true
+	if not _threaded:
+		_handle_calibration()
+
+
+func measure_delay_end() -> void:
+	_cal_request = 2
+	if not _threaded:
+		_handle_calibration()
+
+
+func _handle_calibration() -> void:
+	if _cal_request == 1:
+		_cal_request = 0
+		env_blocks = int(CAL_SECONDS * 100.0)
+		_env_ref = PackedFloat32Array()
+		for v in voices:
+			v.env = PackedFloat32Array()
+	elif _cal_request == 2:
+		_cal_request = 0
+		# A block is BLOCK decimated samples: 10 ms at 48 kHz, a bit more at 44.1.
+		var block_ms := BLOCK * _decim / AudioServer.get_mix_rate() * 1000.0
+		var lags := []
+		for v in voices:
+			var b := lag_blocks(v.env, int(CAL_MAX_LAG_MS / block_ms))
+			lags.append(int(round(b * block_ms)) if b >= 0 else -1)
+		env_blocks = int(ENV_SECONDS * 100.0)
+		measuring_delay = false
+		if _threaded:
+			delay_measured.emit.call_deferred(lags)
+		else:
+			delay_measured.emit(lags)
+
+
+func lag_blocks(env_mic: PackedFloat32Array, max_blocks: int) -> int:
+	## Speaker-to-mic delay of one voice's envelope, in blocks, or -1.
+	var n := mini(env_mic.size(), _env_ref.size())
+	return estimate_lag(env_mic.slice(env_mic.size() - n), _env_ref.slice(_env_ref.size() - n), max_blocks)
+
+
+# --- Feeding -----------------------------------------------------------------
 
 func feed_reference(frames: PackedVector2Array) -> void:
 	## The game's own output (music and guide vocal), decimated like the mic.
@@ -202,67 +297,26 @@ func feed_reference(frames: PackedVector2Array) -> void:
 				_env_ref.append(sqrt(_blk_ref / BLOCK))
 				_blk_ref = 0.0
 				_blk_ref_n = 0
-				var max_blocks := int(ENV_SECONDS * 100.0)
-				if _env_ref.size() > max_blocks:
-					_env_ref = _env_ref.slice(_env_ref.size() - max_blocks)
+				if _env_ref.size() > env_blocks:
+					_env_ref = _env_ref.slice(_env_ref.size() - env_blocks)
 	var keep := WINDOW + int(MAX_LAG_MS / 1000.0 * RATE) + 2 * WINDOW
 	if _ref.size() > keep * 2:
 		_ref = _ref.slice(_ref.size() - keep)
 
 
 func feed_stereo(frames: PackedVector2Array) -> void:
-	## Mix to mono, decimate (box filter) and detect when a hop has filled.
-	for f in frames:
-		_acc += (f.x + f.y) * 0.5
-		_acc_n += 1
-		if _acc_n == _decim:
-			var x := _acc / _decim
-			_buf.append(x)
-			_acc = 0.0
-			_acc_n = 0
-			_since += 1
-			_envelope(x)
-	if _buf.size() > WINDOW * 2:
-		_buf = _buf.slice(_buf.size() - WINDOW)
-	if _since >= HOP and _buf.size() >= WINDOW:
-		_since = 0
-		var win := _buf.slice(_buf.size() - WINDOW)
-		level = PitchDetector.rms(win)
-		bleed = 0.0
-		if remove_bleed:
-			win = _subtract_bleed(win)
-		var r := PitchDetector.detect(win, AudioServer.get_mix_rate() / _decim,
-				0.15, 70.0, 1100.0, gate_rms)
-		confidence = r.y
-		midi = PitchDetector.hz_to_midi(r.x) if r.x > 0.0 and r.y >= MIN_CONFIDENCE \
-				and bleed < BLEED_SILENCE else NAN
-		if _threaded:
-			pitch_detected.emit.call_deferred(midi, confidence)
-		else:
-			pitch_detected.emit(midi, confidence)
-
-
-func _envelope(x: float) -> void:
-	# 10 ms energy blocks of the mic. The reference has its own (feed_reference);
-	# both end "now", so their tails line up.
-	_blk_mic += x * x
-	_blk_n += 1
-	if _blk_n < BLOCK:
-		return
-	_env_mic.append(sqrt(_blk_mic / BLOCK))
-	_blk_mic = 0.0
-	_blk_n = 0
-	var max_blocks := int(ENV_SECONDS * 100.0)
-	if _env_mic.size() > max_blocks:
-		_env_mic = _env_mic.slice(_env_mic.size() - max_blocks)
-	_lag_check += 1
-	if _lag_check >= 50:  # re-estimate twice a second
-		_lag_check = 0
-		var n := mini(_env_mic.size(), _env_ref.size())
-		var est := estimate_lag(_env_mic.slice(_env_mic.size() - n), _env_ref.slice(_env_ref.size() - n),
-				int(MAX_LAG_MS / 10.0))
-		if est >= 0:
-			_lag = est * BLOCK
+	## Every player's voice gets the same frames and picks its own channel.
+	for i in voices.size():
+		var v := voices[i]
+		if v.feed(frames, self):
+			if _threaded:
+				voice_pitch.emit.call_deferred(i, v.midi, v.confidence)
+				if i == 0:
+					pitch_detected.emit.call_deferred(v.midi, v.confidence)
+			else:
+				voice_pitch.emit(i, v.midi, v.confidence)
+				if i == 0:
+					pitch_detected.emit(v.midi, v.confidence)
 
 
 static func estimate_lag(env_mic: PackedFloat32Array, env_ref: PackedFloat32Array, max_blocks: int) -> int:
@@ -304,15 +358,6 @@ static func estimate_lag(env_mic: PackedFloat32Array, env_ref: PackedFloat32Arra
 			best_c = c
 			best = lag
 	return best
-
-
-func _subtract_bleed(win: PackedFloat32Array) -> PackedFloat32Array:
-	## Removes the delayed, scaled speaker signal from the mic window.
-	if _lag < 0 or _ref.size() < WINDOW + _lag + 400:
-		return win
-	var res := subtract_reference(win, _ref, _ref.size() - _lag, 96)
-	bleed = res[1]
-	return res[0]
 
 
 static func subtract_reference(win: PackedFloat32Array, ref: PackedFloat32Array, ref_end: int,

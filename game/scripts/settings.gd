@@ -19,8 +19,15 @@ var mic_latency_ms := 60
 var guide_vocal := false
 ## Its volume when on, 0..100 %.
 var guide_volume := 40
-## Mic: quieter than this (dBFS RMS) is silence.
-var mic_gate_db := -40
+## Singers at once (1 or 2), each on their own mic.
+const MAX_PLAYERS := 2
+var player_count := 1
+var player_names: Array = ["Player 1", "Player 2"]
+## Input channel per player (MicVoice.Channel) when there are two players;
+## a single player always hears both channels.
+var player_channels: Array = [MicVoice.Channel.LEFT, MicVoice.Channel.RIGHT]
+## Noise gate per player: quieter than this (dBFS RMS) is silence.
+var player_gates: Array = [-40, -40]
 ## Subtract what the speakers play from the mic before detecting pitch.
 var remove_bleed := true
 ## Hear yourself through the speakers while singing, with reverb (0..100 %).
@@ -56,10 +63,16 @@ func load_settings() -> void:
 	uv_command = cfg.get_value("paths", "uv_command", "uv")
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)
 	mic_device = cfg.get_value("audio", "mic_device", "")
-	mic_latency_ms = cfg.get_value("audio", "mic_latency_ms", 60)
+	mic_latency_ms = clampi(cfg.get_value("audio", "mic_latency_ms", 60), 0, 1000)
 	guide_vocal = cfg.get_value("audio", "guide_vocal", false)
 	guide_volume = clampi(cfg.get_value("audio", "guide_volume", 40), 0, 100)
-	mic_gate_db = clampi(cfg.get_value("mic", "gate_db", -40), -70, -10)
+	var old_gate := clampi(cfg.get_value("mic", "gate_db", -40), -70, -10)
+	player_count = clampi(cfg.get_value("players", "count", 1), 1, MAX_PLAYERS)
+	for i in MAX_PLAYERS:
+		player_names[i] = str(cfg.get_value("players", "name_%d" % (i + 1), "Player %d" % (i + 1)))
+		player_channels[i] = clampi(cfg.get_value("players", "channel_%d" % (i + 1),
+				MicVoice.Channel.LEFT + i), 0, 2)
+		player_gates[i] = clampi(cfg.get_value("players", "gate_%d" % (i + 1), old_gate), -70, -10)
 	remove_bleed = cfg.get_value("mic", "remove_bleed", true)
 	monitor = cfg.get_value("mic", "monitor", false)
 	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 100)
@@ -79,7 +92,11 @@ func save_settings() -> void:
 	cfg.set_value("audio", "mic_latency_ms", mic_latency_ms)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
 	cfg.set_value("audio", "guide_volume", guide_volume)
-	cfg.set_value("mic", "gate_db", mic_gate_db)
+	cfg.set_value("players", "count", player_count)
+	for i in MAX_PLAYERS:
+		cfg.set_value("players", "name_%d" % (i + 1), player_names[i])
+		cfg.set_value("players", "channel_%d" % (i + 1), player_channels[i])
+		cfg.set_value("players", "gate_%d" % (i + 1), player_gates[i])
 	cfg.set_value("mic", "remove_bleed", remove_bleed)
 	cfg.set_value("mic", "monitor", monitor)
 	cfg.set_value("mic", "monitor_volume", monitor_volume)
@@ -88,6 +105,16 @@ func save_settings() -> void:
 	cfg.set_value("usdb", "user", usdb_user)
 	cfg.set_value("usdb", "password", usdb_password)
 	cfg.save(PATH)
+
+
+func player_channel(i: int) -> int:
+	## The channel player i listens to: both for a single singer.
+	return MicVoice.Channel.MIX if player_count == 1 else int(player_channels[i])
+
+
+func player_name(i: int) -> String:
+	var n := str(player_names[i]).strip_edges()
+	return n if n != "" else "Player %d" % (i + 1)
 
 
 func apply_mic_device() -> void:

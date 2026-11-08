@@ -24,8 +24,11 @@ var _sing_btn: Button
 var _difficulty: OptionButton
 var _part: OptionButton
 var _part_label: Label
-var _mic_label: Label
-var _mic_meter: ProgressBar
+var _part_choices: Array = []  # per _part item: the part each player sings
+var _players: OptionButton
+var _mic_box: HBoxContainer
+var _mic_labels: Array = []
+var _mic_meters: Array = []
 var _empty: Label
 var _settings: AcceptDialog
 var _file_dialog: FileDialog
@@ -114,21 +117,25 @@ func _ready() -> void:
 	# Bottom bar
 	var bar := HBoxContainer.new()
 	col.add_child(bar)
-	bar.add_child(Main.big_label("Mic", 24, Main.MUTED))
-	_mic_meter = ProgressBar.new()
-	_mic_meter.show_percentage = false
-	_mic_meter.max_value = 1.0
-	_mic_meter.custom_minimum_size = Vector2(240, 18)
-	_mic_meter.size_flags_vertical = SIZE_SHRINK_CENTER
-	bar.add_child(_mic_meter)
-	_mic_label = Main.big_label("", 24, Main.MUTED)
-	_mic_label.custom_minimum_size.x = 260
-	bar.add_child(_mic_label)
+	_mic_box = HBoxContainer.new()
+	bar.add_child(_mic_box)
+	_build_meters()
 	bar.add_child(_spacer())
 	_part_label = Main.big_label("Sing as", 26, Main.MUTED)
 	bar.add_child(_part_label)
 	_part = OptionButton.new()
 	bar.add_child(_part)
+	_players = OptionButton.new()
+	_players.add_item("1 singer")
+	_players.add_item("2 singers")
+	_players.select(Settings.player_count - 1)
+	_players.item_selected.connect(func(i):
+		Settings.player_count = i + 1
+		Settings.save_settings()
+		app.mic.apply_settings()
+		_build_meters()
+		_update_buttons())
+	bar.add_child(_players)
 	bar.add_child(Main.big_label("Difficulty", 26, Main.MUTED))
 	_difficulty = OptionButton.new()
 	for d in Settings.DIFFICULTIES:
@@ -153,7 +160,10 @@ func _ready() -> void:
 
 	_settings = SettingsDialog.new()
 	_settings.mic = app.mic
-	_settings.saved.connect(refresh)
+	_settings.saved.connect(func():
+		_players.select(Settings.player_count - 1)
+		_build_meters()
+		refresh())
 	add_child(_settings)
 
 	var imp_node: Importer = app.importer
@@ -175,17 +185,45 @@ func _exit_tree() -> void:
 		get_window().files_dropped.disconnect(_on_files_dropped)
 
 
+func _build_meters() -> void:
+	## A small level meter and note per player's mic.
+	for c in _mic_box.get_children():
+		c.queue_free()
+	_mic_meters.clear()
+	_mic_labels.clear()
+	var n: int = Settings.player_count
+	for i in n:
+		_mic_box.add_child(Main.big_label("Mic" if n == 1 else Settings.player_name(i), 24,
+				Main.MUTED if n == 1 else Main.SingScreen.PLAYER_COLORS[i]))
+		var meter := ProgressBar.new()
+		meter.show_percentage = false
+		meter.max_value = 1.0
+		meter.custom_minimum_size = Vector2(240 if n == 1 else 140, 18)
+		meter.size_flags_vertical = SIZE_SHRINK_CENTER
+		_mic_box.add_child(meter)
+		var label := Main.big_label("", 24, Main.MUTED)
+		label.custom_minimum_size.x = 260 if n == 1 else 120
+		_mic_box.add_child(label)
+		_mic_meters.append(meter)
+		_mic_labels.append(label)
+
+
 func _process(_delta: float) -> void:
 	var mic: MicInput = app.mic
-	# Log scale: -50 dBFS empty, -10 dBFS full.
-	var db := linear_to_db(maxf(mic.level, 1e-5))
-	_mic_meter.value = lerpf(_mic_meter.value, clampf((db + 50.0) / 40.0, 0.0, 1.0), 0.3)
-	_mic_label.text = "silent" if is_nan(mic.midi) else "singing %s" % note_name(mic.midi)
+	for i in _mic_meters.size():
+		var v := mic.voice(i)
+		# Log scale: -50 dBFS empty, -10 dBFS full.
+		var db := linear_to_db(maxf(v.level, 1e-5))
+		_mic_meters[i].value = lerpf(_mic_meters[i].value, clampf((db + 50.0) / 40.0, 0.0, 1.0), 0.3)
+		var solo := _mic_meters.size() == 1
+		_mic_labels[i].text = ("silent" if solo else "–") if is_nan(v.midi) \
+				else ("singing %s" % note_name(v.midi) if solo else note_name(v.midi))
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and _settings.visible:
 		_settings.hide()
+		_settings._revert_live()
 
 
 static func note_name(midi: float) -> String:
@@ -256,19 +294,40 @@ func _update_buttons() -> void:
 	_part.visible = duet
 	_part_label.visible = duet
 	if duet:
+		var keep := _part.selected
 		_part.clear()
-		for p in s.parts:
-			_part.add_item(p.name)
-		_part.select(s.part)
+		_part_choices = part_choices(s.parts.map(func(p): return p.name), Settings.player_count)
+		for c in _part_choices:
+			_part.add_item(c.label)
+		_part.select(clampi(keep, 0, _part_choices.size() - 1) if keep >= 0 else 0)
+
+
+static func part_choices(names: Array, players: int) -> Array:
+	## Ways to share a duet's parts: {label, parts: part index per player}.
+	## Two singers take different parts first, then both may sing one part.
+	var out := []
+	if players == 1:
+		for i in names.size():
+			out.append({"label": names[i], "parts": [i]})
+		return out
+	for a in names.size():
+		for b in names.size():
+			if a != b:
+				out.append({"label": "%s & %s" % [names[a], names[b]], "parts": [a, b]})
+	for i in names.size():
+		out.append({"label": "Both: %s" % names[i], "parts": [i, i]})
+	return out
 
 
 func _sing() -> void:
 	var s := _selected_song()
 	if s == null or not s.is_valid():
 		return
-	if s.is_duet() and _part.selected >= 0:
-		s.select_part(_part.selected)
-	app.show_sing(s)
+	var parts := []
+	if s.is_duet() and _part.selected >= 0 and _part.selected < _part_choices.size():
+		parts = _part_choices[_part.selected].parts
+		s.select_part(parts[0])
+	app.show_sing(s, parts)
 
 
 func _browse() -> void:

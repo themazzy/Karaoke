@@ -21,13 +21,18 @@ func _run() -> void:
 	for t in [test_pitch_detector, test_mic_input, test_noise_gate, test_bleed_lag, test_bleed_subtract,
 			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
-			test_library_scan]:
+			test_library_scan, test_two_mics, test_delay_measure, test_calibration_helpers,
+			test_part_choices, test_player_settings]:
 		_current = t.get_method()
 		t.call()
 	_current = "test_importer_cancel"
 	await test_importer_cancel()
 	_current = "test_app_smoke"
 	await test_app_smoke()
+	_current = "test_two_players"
+	await test_two_players()
+	_current = "test_lyric_wipe"
+	await test_lyric_wipe()
 	print("%d checks, %d failed" % [checks, failures])
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -464,3 +469,187 @@ func test_bleed_pipeline() -> void:
 	print("mic DSP: %.0f ms/s without bleed removal, %.0f ms/s with it" % [off[1] / 4000.0, ms_per_s])
 	# It runs on its own thread; this guards against it becoming far too slow.
 	check(ms_per_s < 2.0 * (off[1] / 4000.0) + 20.0, "bleed removal costs less than the pitch detection itself")
+
+
+func test_two_mics() -> void:
+	# One stereo receiver: mic 1 on the left, mic 2 on the right.
+	var mic := MicInput.new()
+	var rate := AudioServer.get_mix_rate()
+	mic._decim = maxi(1, int(round(rate / MicInput.RATE)))
+	mic.configure([MicVoice.Channel.LEFT, MicVoice.Channel.RIGHT], [-40, -40])
+	check(mic.voices.size() == 2, "two voices")
+	var frames := PackedVector2Array()
+	for i in int(rate * 0.4):
+		frames.append(Vector2(0.4 * sin(TAU * 330.0 * i / rate), 0.4 * sin(TAU * 440.0 * i / rate)))
+	var got := {0: [], 1: []}
+	mic.voice_pitch.connect(func(p, m, _c): got[p].append(m))
+	for start in range(0, frames.size(), 512):
+		mic.feed_stereo(frames.slice(start, mini(start + 512, frames.size())))
+	check(not got[0].is_empty() and absf(got[0][-1] - PitchDetector.hz_to_midi(330.0)) < 0.3,
+			"player 1 hears the left channel (%s)" % str(got[0].back()))
+	check(not got[1].is_empty() and absf(got[1][-1] - PitchDetector.hz_to_midi(440.0)) < 0.3,
+			"player 2 hears the right channel (%s)" % str(got[1].back()))
+	# Silence on one side: that player is silent, the other still sings.
+	mic.configure([MicVoice.Channel.LEFT, MicVoice.Channel.RIGHT], [-40, -40])
+	var half := PackedVector2Array()
+	for i in int(rate * 0.4):
+		half.append(Vector2(0.4 * sin(TAU * 330.0 * i / rate), 0.0))
+	for start in range(0, half.size(), 512):
+		mic.feed_stereo(half.slice(start, mini(start + 512, half.size())))
+	check(is_nan(mic.voice(1).midi) and not is_nan(mic.voice(0).midi), "a silent channel is a silent player")
+	mic.configure([MicVoice.Channel.LEFT], [-40])
+	check(mic.voices.size() == 1, "back to one voice")
+	mic.free()
+
+
+func test_delay_measure() -> void:
+	# Clicks through the speakers come back 700 ms later (TV + streaming + mic).
+	var mic := MicInput.new()
+	var rate := AudioServer.get_mix_rate()
+	mic._decim = maxi(1, int(round(rate / MicInput.RATE)))
+	mic.configure([MicVoice.Channel.MIX, MicVoice.Channel.RIGHT], [-40, -40])
+	var wav := Calibration.click_track(rate)
+	var n := wav.data.size() / 2
+	var clicks := PackedFloat32Array()
+	clicks.resize(n)
+	for i in n:
+		clicks[i] = wav.data.decode_s16(i * 2) / 32768.0
+	var delay := int(rate * 0.7)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var lags := []
+	mic.delay_measured.connect(func(l): lags.append_array(l))
+	mic.measure_delay_begin()
+	check(mic.measuring_delay, "measuring")
+	var chunk := 480
+	for start in range(0, n - chunk, chunk):
+		var rf := PackedVector2Array()
+		var mf := PackedVector2Array()
+		for i in range(start, start + chunk):
+			rf.append(Vector2(clicks[i], clicks[i]))
+			var m := 0.3 * clicks[i - delay] if i >= delay else 0.0
+			m += rng.randf_range(-0.01, 0.01)
+			mf.append(Vector2(m, 0.0))  # nothing on the right channel
+		mic.feed_reference(rf)
+		mic.feed_stereo(mf)
+	mic.measure_delay_end()
+	check(lags.size() == 2, "a result per player")
+	if lags.size() == 2:
+		check(absf(lags[0] - 700) <= 20, "the delay is measured (%d ms)" % lags[0])
+		check(lags[1] == -1, "a mic that hears nothing reports no delay")
+	check(not mic.measuring_delay, "measuring ends")
+	mic.free()
+
+
+func test_calibration_helpers() -> void:
+	check(Calibration.gate_for_noise(-62.0) == -54, "gate sits above the room noise")
+	check(Calibration.gate_for_noise(-90.0) == -60, "gate never goes below -60 dB")
+	check(Calibration.gate_for_noise(-5.0) == -10, "gate never goes above -10 dB")
+	var a := PackedFloat32Array([0.1, 0.2, 0.05, 0.3, 0.1])
+	check(Calibration.same_signal(a, a), "identical channels are spotted")
+	var b := PackedFloat32Array([0.0, 0.01, 0.2, 0.0, 0.3])
+	check(not Calibration.same_signal(a, b), "different channels are not")
+	check(Calibration.percentile(PackedFloat32Array([5, 1, 3, 2, 4]), 0.5) == 3.0, "median")
+	var wav := Calibration.click_track(48000.0)
+	check(wav.data.size() == int(Calibration.CLICK_TRACK_S * 48000.0) * 2, "click track length")
+
+
+func test_part_choices() -> void:
+	var one: Array = LibraryScreen.part_choices(["Anna", "Ben"], 1)
+	check(one.size() == 2 and one[1].parts == [1], "one singer picks a part")
+	var two: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2)
+	check(two[0].parts == [0, 1] and two[1].parts == [1, 0], "two singers take different parts first")
+	check(two.size() == 4 and two[3].parts == [1, 1], "or both sing one part")
+
+
+func test_player_settings() -> void:
+	var settings = get_tree().root.get_node_or_null("Settings")
+	if settings == null:
+		return
+	var old := [settings.player_count, settings.player_names.duplicate(),
+			settings.player_channels.duplicate(), settings.player_gates.duplicate()]
+	settings.player_count = 2
+	settings.player_names[1] = "Ben"
+	settings.player_channels[1] = MicVoice.Channel.MIX
+	settings.player_gates[1] = -52
+	settings.save_settings()
+	settings.player_count = 1
+	settings.player_names[1] = ""
+	settings.player_gates[1] = 0
+	settings.load_settings()
+	check(settings.player_count == 2 and settings.player_name(1) == "Ben", "players are saved")
+	check(settings.player_gates[1] == -52 and settings.player_channel(1) == MicVoice.Channel.MIX,
+			"gate and channel per player are saved")
+	settings.player_count = 1
+	check(settings.player_channel(0) == MicVoice.Channel.MIX, "a single singer hears both channels")
+	settings.player_count = old[0]
+	settings.player_names = old[1]
+	settings.player_channels = old[2]
+	settings.player_gates = old[3]
+	settings.save_settings()
+
+
+func test_two_players() -> void:
+	var settings = get_tree().root.get_node_or_null("Settings")
+	if settings == null:
+		return
+	var old_count: int = settings.player_count
+	settings.player_count = 2
+	settings.songs_dir = ProjectSettings.globalize_path(FIXTURES)
+	var main: Control = load("res://scenes/main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	await get_tree().process_frame
+	check(main.mic.voices.size() == 2, "the mic has a voice per player")
+	var lib = main.screen
+	lib._list.select(0)
+	lib._update_buttons()
+	check(lib._part.visible and lib._part.get_item_text(0) == "Anna & Ben", "two singers share the duet")
+	check(lib._mic_meters.size() == 2, "a meter per player")
+	lib._part.select(1)
+	lib._sing()
+	await get_tree().process_frame
+	var sing = main.screen
+	check(sing is SingScreen and sing.players.size() == 2, "two players sing")
+	check(sing.lanes.size() == 2, "different parts get a lane each")
+	check(sing.players[0].lane.part == 1 and sing.players[1].lane.part == 0, "Ben & Anna: player 1 sings Ben")
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 8000 and main.screen == sing:
+		await get_tree().process_frame
+	var res = main.screen
+	var ok: bool = res != sing and res.get_script().resource_path.ends_with("results_screen.gd")
+	check(ok, "the duet ends on the results screen")
+	if ok:
+		check(res.results.size() == 2 and res.results[1].name == settings.player_name(1), "a score per player")
+		check(res.parts == [1, 0], "sing again keeps the parts")
+	# Same part for both: one lane, both singers on it.
+	main.show_sing(SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES).path_join("Duo - Two Voices")), [0, 0])
+	await get_tree().process_frame
+	check(main.screen.lanes.size() == 1 and main.screen.lanes[0].players.size() == 2, "one part: one shared lane")
+	main.queue_free()
+	settings.player_count = old_count
+	settings.save_settings()
+	for i in 3:
+		await get_tree().process_frame
+
+
+func test_lyric_wipe() -> void:
+	var l: Control = load("res://scripts/ui/lyric_line.gd").new()
+	l.size = Vector2(1600, 120)
+	get_tree().root.add_child(l)
+	await get_tree().process_frame
+	l.set_notes([{"t": 0, "d": 1000, "text": "Hel", "type": "normal"},
+			{"t": 1000, "d": 1000, "text": "lo ", "type": "normal"},
+			{"t": 2000, "d": 500, "text": "world", "type": "golden"}])
+	l.set_time(-10.0)
+	check(l.fill_x() == 0.0, "nothing filled before the line")
+	l.set_time(500.0)
+	var half: float = l.fill_x()
+	l.set_time(1000.0)
+	var one: float = l.fill_x()
+	check(half > 0.0 and absf(half - one * 0.5) < 1.0, "the fill moves smoothly through a syllable (%.0f of %.0f)" % [half, one])
+	l.set_time(9999.0)
+	check(absf(l.fill_x() - l._total) < 0.5, "the whole line fills at its end")
+	l.font_size = 400
+	l._layout()
+	check(l._total <= l.size.x, "a long line shrinks to fit (%.0f px)" % l._total)
+	l.queue_free()

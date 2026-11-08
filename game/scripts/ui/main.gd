@@ -50,18 +50,22 @@ func show_library(select_dir := "") -> void:
 	_switch(s)
 
 
-func show_sing(song: SongMap) -> void:
+func show_sing(song: SongMap, parts: Array = []) -> void:
+	## parts: the part each player sings; empty = the song's selected part.
 	var s: Control = SingScreen.new()
 	s.app = self
 	s.song = song
+	s.parts = parts.duplicate()
 	_switch(s)
 
 
-func show_results(song: SongMap, summary: Dictionary) -> void:
+func show_results(song: SongMap, results: Array, parts: Array = []) -> void:
+	## results: Scorer.summary() per player, with name and color added.
 	var s: Control = ResultsScreen.new()
 	s.app = self
 	s.song = song
-	s.summary = summary
+	s.results = results
+	s.parts = parts
 	_switch(s)
 
 

@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -177,6 +178,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     if previous != fingerprint:
         source_file.write_text(json.dumps(fingerprint), encoding="utf-8")
     duration_s = media.duration_s(original_wav)
+    # The video needs only the source: encode it alongside the GPU steps.
+    video_job = _start_video(src, song_dir, cached, force)
     log.info("source %s, fingerprint %s, duration %.1f s", src, fingerprint, duration_s)
 
     # 4. Separate
@@ -211,7 +214,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     if usdb_chart is not None:
         return _finish_usdb(opt, p, usdb_chart, usdb_hit_id, song_dir, src, yt, tags, artist,
                             title, duration_s, curve, pitch_file, original_wav, inst_wav,
-                            vocals_wav, cached, force)
+                            vocals_wav, cached, force, video_job)
 
     # 6. Lyrics
     p.step("lyrics")
@@ -277,7 +280,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         meta["url"] = yt.info.get("webpage_url", opt.source)
 
     # 9. Encode for the game
-    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p)
+    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p,
+                           video_job)
     _cover(song_dir, src, tags, video, duration_s, meta)
 
     song = SongMap(
@@ -303,7 +307,42 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     return song_dir
 
 
-def _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p):
+class _Job:
+    """A function running on its own thread; join() returns its result or raises."""
+
+    def __init__(self, fn, *args):
+        self._result = None
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, args=(fn, *args), name="video")
+        self._thread.start()
+
+    def _run(self, fn, *args):
+        try:
+            self._result = fn(*args)
+        except BaseException as e:  # noqa: BLE001 - re-raised in join()
+            self._error = e
+
+    def done(self) -> bool:
+        return not self._thread.is_alive()
+
+    def join(self):
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def _start_video(src, song_dir, cached, force) -> _Job | None:
+    """Starts the (slow, single-core) Theora encode in the background."""
+    ogv = song_dir / "background.ogv"
+    if not media.has_video(src) or ("encode" not in force and cached("video", ogv)):
+        return None
+    log.info("encoding the background video in the background")
+    return _Job(media.to_theora, src, ogv)
+
+
+def _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p,
+            video_job: _Job | None = None):
     with_video = media.has_video(src)
     p.step("encode", "Ogg Vorbis stems" + (", Ogg Theora video" if with_video else ""))
     audio = {}
@@ -318,8 +357,13 @@ def _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p)
     if with_video:
         ogv = song_dir / "background.ogv"
         # The video depends only on the source, so redoing the stems does not
-        # repeat this slow (single-threaded Theora) encode.
-        if "encode" in force or not cached("video", ogv):
+        # repeat this slow (single-threaded Theora) encode. It was usually
+        # started right after decoding and has been running meanwhile.
+        if video_job is not None:
+            if not video_job.done():
+                p.info("finishing the background video…")
+            video_job.join()
+        elif "encode" in force or not cached("video", ogv):
             media.to_theora(src, ogv)
         video = {"file": ogv.name, "offset_ms": 0}
     return audio, video
@@ -379,7 +423,8 @@ def _usdb_chart(opt: ImportOptions, artist: str, title: str, cache: Path, p: Pro
 
 def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path, yt, tags,
                  artist: str, title: str, duration_s: float, curve, pitch_file: Path,
-                 original_wav: Path, inst_wav: Path, vocals_wav: Path, cached, force) -> Path:
+                 original_wav: Path, inst_wav: Path, vocals_wav: Path, cached, force,
+                 video_job: _Job | None = None) -> Path:
     """Lines a USDB chart up with the imported recording and writes the song."""
     p.step("lyrics", f"from USDB chart #{song_id}", cached=True)
     p.step("align", "matching the chart to this recording")
@@ -411,7 +456,8 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
     }
     if yt:
         meta["url"] = yt.info.get("webpage_url", opt.source)
-    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p)
+    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p,
+                           video_job)
     _cover(song_dir, src, tags, video, duration_s, meta)
     song = SongMap(
         meta={k: v for k, v in meta.items() if v not in (None, "")},

@@ -178,13 +178,15 @@ def align_whisperx(
     device: str = "cuda",
     duration_ms: int | None = None,
     curve: PitchCurve | None = None,
+    windows: Sequence[tuple[int, int] | None] | None = None,
 ) -> list[TimedLine]:
     """Forced alignment of known lyrics with WhisperX's wav2vec2 models.
 
-    Each lyric line becomes one segment. With LRC times the segment is the
-    line's window, which keeps errors from spreading; without them each line
-    is searched in a padded window around where the voicing-based spread puts
-    it (or an even split of the song when no pitch curve is given).
+    Each lyric line becomes one segment. `windows` (ms, from anchor.py) say
+    where each line is sung; a None window drops the line (not in this
+    recording). Without them, LRC times give the window, which keeps errors
+    from spreading; without those each line is searched in a padded window
+    around where the voicing-based spread puts it (or an even split).
     """
     import whisperx  # heavy import, ml extra
 
@@ -192,8 +194,13 @@ def align_whisperx(
     dur = duration_ms / 1000 if duration_ms else len(audio) / 16000
     guesses = None
     segments = []
+    kept = []
     for i, line in enumerate(lines):
-        if line.start_ms is not None:
+        if windows is not None:
+            if windows[i] is None:
+                continue
+            start, end = windows[i][0] / 1000, min(dur, windows[i][1] / 1000)
+        elif line.start_ms is not None:
             start = line.start_ms / 1000
             # Bound by the line's own end and the next line; fall back to 8 s
             # only when neither is known.
@@ -208,10 +215,11 @@ def align_whisperx(
                 guesses = _guess_windows(lines, curve, lang, dur)
             start, end = guesses[i]
         segments.append({"start": start, "end": max(end, start + 0.3), "text": line.text})
+        kept.append(line)
 
     model, metadata = whisperx.load_align_model(language_code=lang, device=device)
     out_words: list[list[TimedWord]] = []
-    for seg_in, line in zip(segments, lines, strict=True):
+    for seg_in, line in zip(segments, kept, strict=True):
         # One call per lyric line: WhisperX splits a segment into sentences, so
         # aligning lines together would lose which words belong to which line.
         aligned = whisperx.align([seg_in], model, metadata, audio, device,
@@ -253,6 +261,59 @@ def _fill_missing(words: list[TimedWord], seg_start: int, seg_end: int) -> None:
             words[k].start_ms = int(lo + step * (k - i))
             words[k].end_ms = int(lo + step * (k - i + 1))
         i = j
+
+
+def transcribe_words(vocals_wav: str, lang: str | None, device: str = "cuda",
+                     model_name: str = "large-v3") -> tuple[list[dict], list[LyricLine], str]:
+    """What is sung, with word times: ([{text, start_ms, end_ms}], lines, language).
+
+    Used to find where known lyrics are sung (anchor.py) and as lyrics when
+    the known ones turn out not to fit the recording.
+    """
+    import whisperx
+
+    compute = "float16" if device == "cuda" else "int8"
+    model = whisperx.load_model(model_name, device, compute_type=compute, language=lang)
+    audio = whisperx.load_audio(vocals_wav)
+    result = model.transcribe(audio, batch_size=16, language=lang)
+    language = result.get("language", lang or "en")
+    del model
+    _free_gpu()
+    segs = [s for s in result.get("segments", []) if s.get("text", "").strip()]
+    lines = [LyricLine(s["text"].strip(), int(s["start"] * 1000), int(s["end"] * 1000))
+             for s in segs]
+    words: list[dict] = []
+    try:
+        amodel, meta = whisperx.load_align_model(language_code=language, device=device)
+        aligned = whisperx.align(segs, amodel, meta, audio, device, return_char_alignments=False)
+        for seg in aligned.get("segments", []):
+            for w in seg.get("words", []):
+                if "start" in w and "end" in w and w.get("word", "").strip():
+                    words.append({"text": w["word"].strip(), "start_ms": int(w["start"] * 1000),
+                                  "end_ms": int(w["end"] * 1000)})
+        del amodel
+    except Exception as e:  # no align model for the language: segment times only
+        log.warning("word timing of the transcription failed (%s); using segment times", e)
+        for s in segs:
+            toks = s["text"].split()
+            step = (s["end"] - s["start"]) / max(1, len(toks))
+            for k, t in enumerate(toks):
+                words.append({"text": t, "start_ms": int((s["start"] + k * step) * 1000),
+                              "end_ms": int((s["start"] + (k + 1) * step) * 1000)})
+    _free_gpu()
+    return words, lines, language
+
+
+def _free_gpu() -> None:
+    try:
+        import gc
+
+        import torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - best effort
+        pass
 
 
 def transcribe_whisperx(vocals_wav: str, lang: str | None, device: str = "cuda",

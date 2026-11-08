@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, align, lrclib, media, pitch, separate, ultrastar, usdb, youtube
+from . import __version__, align, anchor, lrclib, media, pitch, separate, ultrastar, usdb, youtube
 from .chart import SongMap, Track
 from .lyrics_text import LyricLine, looks_czech, parse_lrc, parse_plain, parse_subtitles
 from .notes import TimedLine, TimedSyllable, build_notes
@@ -240,18 +240,39 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     # or installing WhisperX after a fallback run, realigns.
     wanted = opt.aligner if opt.aligner != "auto" else (
         "whisperx" if _installed("whisperx") else "voicing")
+    # Version of the WhisperX path: 2 finds where each line is sung first.
+    if wanted == "whisperx":
+        wanted = "whisperx-anchored"
+    fit_file = cache / "lyrics_fit.json"
     timed = (_load_alignment(align_file, lyrics_key, wanted)
              if cached("align", align_file) else None)
     if timed is not None:
         p.step("align", cached=True)
+        if fit_file.exists():
+            fit_info = json.loads(fit_file.read_text(encoding="utf-8"))
+            if fit_info.get("lyrics_key") == lyrics_key and fit_info.get("source"):
+                choice = LyricsChoice(choice.lines, fit_info["source"])
     else:
         method = "voicing"
+        fit_info = {}
         if opt.aligner in ("auto", "whisperx"):
             try:
                 p.step("align", f"WhisperX ({lang})")
+                windows = None
+                if choice.source != "whisper":
+                    try:
+                        windows, choice, fit_info = _anchor_lyrics(
+                            cache, vocals_wav, choice, lang, int(duration_s * 1000), opt, p)
+                    except ImportError:
+                        raise
+                    except Exception as e:  # noqa: BLE001 - the lyrics' own times still work
+                        log.exception("finding the sung lines failed")
+                        p.warn(f"could not check where the lines are sung ({e}); "
+                               "keeping the lyrics' own timing")
                 timed = align.align_whisperx(str(vocals_wav), choice.lines, lang, _device(opt),
-                                             int(duration_s * 1000), curve=curve)
-                method = "whisperx"
+                                             int(duration_s * 1000), curve=curve,
+                                             windows=windows)
+                method = "whisperx-anchored"
             except ImportError:
                 if opt.aligner == "whisperx":
                     raise
@@ -260,6 +281,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
             p.step("align", "voicing")
             timed = align.align_by_voicing(choice.lines, curve, lang)
         _save_alignment(align_file, timed, lyrics_key, method)
+        fit_file.write_text(json.dumps({"lyrics_key": lyrics_key, "source": choice.source,
+                                        **fit_info}), encoding="utf-8")
 
     # 8. Chart
     p.step("chart")
@@ -276,6 +299,11 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         "source": "youtube" if yt else "file", "lyrics_source": choice.source,
         "generator": f"karaoke-gen {__version__}",
     }
+    fit_path = cache / "lyrics_fit.json"
+    if fit_path.exists():
+        fit = json.loads(fit_path.read_text(encoding="utf-8")).get("lyrics_fit")
+        if fit is not None:
+            meta["lyrics_fit"] = fit
     if yt:
         meta["url"] = yt.info.get("webpage_url", opt.source)
 
@@ -504,7 +532,7 @@ STEP_OUTPUTS = {
     "decode": (".cache/original.wav",),
     "separate": (".cache/vocals.wav", ".cache/instrumental.wav", ".cache/stems.json"),
     "pitch": (".cache/vocals_pitch.f32", ".cache/vocals_pitch.json"),
-    "align": (".cache/alignment.json",),
+    "align": (".cache/alignment.json", ".cache/asr.json", ".cache/lyrics_fit.json"),
     "encode": ("original.ogg", "instrumental.ogg", "vocals.ogg"),
     "video": ("background.ogv",),
 }
@@ -629,6 +657,46 @@ def _save_alignment(path: Path, timed: list[TimedLine], key: str, method: str) -
     tmp.write_text(json.dumps(data, ensure_ascii=False),
                    encoding="utf-8")
     tmp.replace(path)
+
+
+def _anchor_lyrics(cache: Path, vocals_wav: Path, choice, lang: str, duration_ms: int,
+                   opt, p):
+    """Finds where each lyric line is sung by matching the lyrics against a
+    transcription of the vocals. Returns (windows or None, the lyrics to use,
+    fit info for the meta). Lyrics that hardly fit the recording are replaced
+    by the transcription."""
+    asr_file = cache / "asr.json"
+    asr = None
+    if asr_file.exists():
+        data = json.loads(asr_file.read_text(encoding="utf-8"))
+        if data.get("language") == lang:
+            asr = data
+    if asr is None:
+        p.info("listening to the vocals to find where each line is sung")
+        words, lines, _ = align.transcribe_words(str(vocals_wav), lang, _device(opt))
+        asr = {"language": lang, "words": words,
+               "lines": [x.__dict__ for x in lines]}
+        asr_file.write_text(json.dumps(asr, ensure_ascii=False), encoding="utf-8")
+    words = [anchor.AsrWord(w["text"], int(w["start_ms"]), int(w["end_ms"])) for w in asr["words"]]
+    if not words:
+        p.warn("no words heard in the vocals; keeping the lyrics' own timing")
+        return None, choice, {}
+    w = anchor.line_windows(choice.lines, words, duration_ms)
+    fit = round(w.confidence, 2)
+    log.info("lyrics fit: %.0f%% of the words heard, %d of %d lines matched",
+             fit * 100, w.matched_lines, len(choice.lines))
+    if w.confidence < 0.25 and asr["lines"]:
+        p.warn(f"only {fit:.0%} of the lyrics from {choice.source} are sung in this recording; "
+               "using a transcription of the vocals instead, please check it")
+        lines = [LyricLine(x["text"], x.get("start_ms"), x.get("end_ms")) for x in asr["lines"]]
+        return None, LyricsChoice(lines, "whisper"), {"lyrics_fit": fit}
+    if w.confidence < 0.6:
+        p.warn(f"only {fit:.0%} of the lyrics were heard in this recording: some lines may "
+               "belong to another version of the song")
+    dropped = sum(1 for x in w.windows if x is None)
+    if dropped:
+        p.warn(f"{dropped} lyric line(s) are not sung in this recording and were left out")
+    return w.windows, choice, {"lyrics_fit": fit}
 
 
 def _load_alignment(path: Path, key: str, method: str) -> list[TimedLine] | None:

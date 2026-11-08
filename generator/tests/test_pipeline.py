@@ -202,12 +202,19 @@ def test_cached_alignment_is_redone_for_another_aligner(tmp_path, stub_ml, monke
 
     calls = []
     monkeypatch.setitem(sys.modules, "whisperx", types.ModuleType("whisperx"))
+    seen = {}
     monkeypatch.setattr(align, "align_whisperx",
-                        lambda *a, **k: calls.append(1) or align.align_by_voicing(
-                            a[1], pitch.extract(), "en"))
+                        lambda *a, **k: calls.append(1) or seen.update(k) or
+                        align.align_by_voicing(a[1], pitch.extract(), "en"))
+    # Heard 6 s later than the LRC says.
+    monkeypatch.setattr(align, "transcribe_words", lambda *a, **k: (
+        [{"text": "la", "start_ms": 7000, "end_ms": 7300},
+         {"text": "la", "start_ms": 7400, "end_ms": 7700}], [], "en"))
     capsys.readouterr()
     assert cli.main(["import", str(src), "--aligner", "whisperx", *args]) == 0
     assert calls == [1]
+    assert seen["windows"][0][0] < 7000 < seen["windows"][0][1]
+    assert (tmp_path / "S" / "X - Y" / ".cache" / "asr.json").exists()
 
 
 def test_failed_forced_rerun_does_not_leave_stale_downstream(tmp_path, stub_ml, monkeypatch,

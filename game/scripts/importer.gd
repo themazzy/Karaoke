@@ -64,7 +64,30 @@ func start(source: String) -> Error:
 
 func cancel() -> void:
 	if running and _pid > 0 and OS.is_process_running(_pid):
-		OS.kill(_pid)
+		kill_tree(_pid)
+
+
+static func kill_tree(pid: int) -> void:
+	## Kills pid and everything it started. `uv run` hands the work to a Python
+	## child (which starts ffmpeg and others); killing only uv would leave them
+	## running and holding our pipes, so the reader threads would never end.
+	if OS.get_name() == "Windows":
+		OS.execute("taskkill", ["/PID", str(pid), "/T", "/F"])
+		return
+	# Children first, so none is re-parented to init before we find it.
+	for child in _children(pid):
+		kill_tree(child)
+	OS.kill(pid)
+
+
+static func _children(pid: int) -> PackedInt32Array:
+	var out := []
+	var found := PackedInt32Array()
+	if OS.execute("pgrep", ["-P", str(pid)], out) == 0 and not out.is_empty():
+		for line in str(out[0]).split("\n", false):
+			if line.strip_edges().is_valid_int():
+				found.append(int(line))
+	return found
 
 
 func _exit_tree() -> void:

@@ -19,8 +19,8 @@ folders, the uv command, the microphone and its delay in **Settings**.
 ## Singing
 
 - Notes scroll from right to left towards your pointer, a third of the way in;
-  higher notes are higher up. The pink
-  line is the music; the white trail is your voice; hit parts of a note light up.
+  higher notes are higher up. The trail behind the pointer is your voice; hit
+  parts of a note light up.
 - Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
 - Gold notes are worth double, grey outlined notes are freestyle (not scored),
   purple rap notes only need a voice.

@@ -49,3 +49,4 @@ core/build/
 
 # Tiny generated test tones for the game tests
 !game/tests/fixtures/**/*.ogg
+!game/tests/fixtures/**/*.ogv

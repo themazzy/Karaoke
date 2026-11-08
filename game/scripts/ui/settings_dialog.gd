@@ -82,7 +82,8 @@ func _init() -> void:
 	_row(m, "", _cal_status)
 	_bleed = _check(m, "Speaker sound", "Ignore the music coming from the speakers")
 	_monitor = _check(m, "Hear yourself", "Play my voice through the speakers while singing")
-	_monitor_vol = _slider(m, "Voice volume", 0, 100, 5, "%d %%")
+	_monitor_vol = _slider(m, "Voice volume", 0, 800, 10, "%d %%")
+	_monitor_vol.tooltip_text = "Above 100 % boosts a quiet mic (up to 8x, +18 dB). If it is still quiet, turn on Microphone Boost in Windows."
 	_reverb = _slider(m, "Reverb", 0, 100, 5, "%d %%")
 	var note := Label.new()
 	note.text = "A low-cut filter always removes hum and rumble below 90 Hz. Hearing yourself through the TV can echo: Moonlight adds delay. Headphones work best."

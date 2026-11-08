@@ -43,6 +43,7 @@ var player_delays: Array = [60, 60]
 var remove_bleed := true
 ## Hear yourself through the speakers while singing, with reverb (0..100 %).
 var monitor := false
+## 0..800 %: above 100 % boosts a quiet mic.
 var monitor_volume := 60
 var monitor_reverb := 35
 ## USDB (usdb.animux.de) login for hand-made charts; stored only on this PC.
@@ -88,7 +89,7 @@ func load_settings() -> void:
 		player_delays[i] = clampi(cfg.get_value("players", "delay_%d" % (i + 1), old_delay), 0, 1000)
 	remove_bleed = cfg.get_value("mic", "remove_bleed", true)
 	monitor = cfg.get_value("mic", "monitor", false)
-	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 100)
+	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 800)
 	monitor_reverb = clampi(cfg.get_value("mic", "monitor_reverb", 35), 0, 100)
 	use_usdb = cfg.get_value("usdb", "enabled", true)
 	usdb_user = cfg.get_value("usdb", "user", "")

@@ -37,11 +37,16 @@ const CAL_MAX_LAG_MS := 1000.0
 const CAL_SECONDS := 12.0
 ## Share of the mic signal explained by the speakers above which it counts as silence.
 const BLEED_SILENCE := 0.75
+## Stop using a held pitch if a microphone/helper stops delivering audio.
+const PITCH_TIMEOUT_MS := 250
+## Keep recent audio instead of accumulating latency when DSP falls behind.
+const MAX_QUEUED_MS := 200
 
 ## One per player; player 1 is voices[0].
 var voices: Array[MicVoice] = [MicVoice.new()]
 ## Window length in ms; the detected pitch describes the middle of it.
-var window_ms := WINDOW / RATE * 1000.0
+var window_ms: float:
+	get: return WINDOW / analysis_rate() * 1000.0
 ## Envelope length kept, in 10 ms blocks.
 var env_blocks := int(ENV_SECONDS * 100.0)
 ## True between measure_delay_begin() and the result.
@@ -84,8 +89,11 @@ var _threaded := false
 var _thread: Thread
 var _sem := Semaphore.new()
 var _qlock := Mutex.new()
+# Settings changes wait for DSP; the frame's audio queue never does.
+var _dsp_lock := Mutex.new()
 var _q_mic := PackedVector2Array()
 var _q_ref := PackedVector2Array()
+var _q_expire_ms := -1
 var _quit := false
 # Delay calibration requests for the worker: 1 = start recording, 2 = finish.
 var _cal_request := 0
@@ -152,28 +160,32 @@ static func _bus(bus_name: String) -> int:
 	return idx
 
 
-func configure(channels: Array, gates_db: Array, devices: Array = []) -> void:
+func configure(channels: Array, gates_db: Array, devices: Array = [], gains: Array = []) -> void:
 	## One voice per entry: its input channel (MicVoice.Channel), noise gate and
 	## device ("" = system default). Player 1's device is Godot's input; a
 	## player on any other device is recorded by the helper.
-	_qlock.lock()
+	_dsp_lock.lock()
 	var keep_bleed := remove_bleed
 	var main_dev := _dev_name(devices[0] if not devices.is_empty() else "")
 	var out: Array[MicVoice] = []
 	for i in channels.size():
 		var dev := _dev_name(devices[i] if i < devices.size() else devices[0] if not devices.is_empty() else "")
+		var gain := clampf(float(gains[i] if i < gains.size() else 100) / 100.0, 0.25, 8.0)
 		var v: MicVoice = voices[i] if i < voices.size() else MicVoice.new()
-		if v.channel != int(channels[i]) or v.device != dev:
+		if v.channel != int(channels[i]) or v.device != dev or not is_equal_approx(v.input_gain, gain):
 			v = MicVoice.new()  # fresh buffers: the old ones hold another signal
 			v.channel = int(channels[i])
 			v.device = dev
 		v.external = dev != main_dev
 		v.gate_rms = db_to_linear(float(gates_db[i] if i < gates_db.size() else -40))
+		v.input_gain = gain
 		v.remove_bleed = keep_bleed
 		out.append(v)
 	voices = out
+	_qlock.lock()
 	_q_ext.clear()
 	_qlock.unlock()
+	_dsp_lock.unlock()
 	if is_inside_tree():
 		var want := AudioServer.get_input_device_list()
 		AudioServer.input_device = main_dev if main_dev in want else "Default"
@@ -207,7 +219,7 @@ func apply_settings() -> void:
 		channels.append(s.player_channel(i))
 		gates.append(s.player_gates[i])
 		devices.append(s.player_devices[i])
-	configure(channels, gates, devices)
+	configure(channels, gates, devices, s.player_gains)
 	remove_bleed = s.remove_bleed
 	_monitor_db = linear_to_db(maxf(s.monitor_volume / 100.0, 0.0001)) if s.monitor else -80.0
 	if _reverb:
@@ -241,6 +253,7 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	if _capture == null:
 		return
+	expire_pitches(Time.get_ticks_msec())
 	# Reference first: it is what the speakers got, so it must not lag the mic.
 	var ref := PackedVector2Array()
 	if _ref_capture and _ref_capture.get_frames_available() > 0:
@@ -248,13 +261,24 @@ func _process(_delta: float) -> void:
 	var frames := _capture.get_frames_available()
 	var m := _capture.get_buffer(frames) if frames > 0 else PackedVector2Array()
 	poll_udp()
-	if ref.is_empty() and m.is_empty() and _cal_request == 0 and _q_ext.is_empty():
-		return
 	_qlock.lock()
+	if ref.is_empty() and m.is_empty() and _cal_request == 0 and _q_ext.is_empty():
+		_qlock.unlock()
+		return
 	_q_ref.append_array(ref)
 	_q_mic.append_array(m)
+	_trim_capture_queues()
 	_qlock.unlock()
 	_sem.post()
+
+
+func _trim_capture_queues() -> void:
+	## Called with the queue locked. Keep microphone and output equally recent.
+	var max_frames := int(AudioServer.get_mix_rate() * MAX_QUEUED_MS / 1000.0)
+	if _q_ref.size() > max_frames:
+		_q_ref = _q_ref.slice(_q_ref.size() - max_frames)
+	if _q_mic.size() > max_frames:
+		_q_mic = _q_mic.slice(_q_mic.size() - max_frames)
 
 
 func _worker() -> void:
@@ -262,13 +286,17 @@ func _worker() -> void:
 		_sem.wait()
 		if _quit:
 			return
+		_dsp_lock.lock()
 		_qlock.lock()
 		var ref := _q_ref
 		var m := _q_mic
 		var ext := _q_ext
+		var expire_ms := _q_expire_ms
 		_q_ref = PackedVector2Array()
 		_q_mic = PackedVector2Array()
 		_q_ext = []
+		_q_expire_ms = -1
+		_qlock.unlock()
 		_handle_calibration()
 		if not ref.is_empty():
 			feed_reference(ref)
@@ -276,7 +304,9 @@ func _worker() -> void:
 			feed_stereo(m)
 		for e in ext:
 			feed_external(e[0], e[1])
-		_qlock.unlock()
+		if expire_ms >= 0:
+			_expire_pitches(expire_ms)
+		_dsp_lock.unlock()
 
 
 # --- Delay calibration -------------------------------------------------------
@@ -361,11 +391,12 @@ func feed_stereo(frames: PackedVector2Array) -> void:
 
 func feed_external(i: int, samples: PackedFloat32Array) -> void:
 	## Samples of player i from the helper, at analysis_rate().
-	if i < voices.size() and voices[i].external and voices[i].feed_samples(samples, self):
+	if i >= 0 and i < voices.size() and voices[i].external and voices[i].feed_samples(samples, self):
 		_emit_pitch(i, voices[i])
 
 
 func _emit_pitch(i: int, v: MicVoice) -> void:
+	v.last_pitch_ms = Time.get_ticks_msec()
 	if _threaded:
 		voice_pitch.emit.call_deferred(i, v.midi, v.confidence)
 		if i == 0:
@@ -374,6 +405,42 @@ func _emit_pitch(i: int, v: MicVoice) -> void:
 		voice_pitch.emit(i, v.midi, v.confidence)
 		if i == 0:
 			pitch_detected.emit(v.midi, v.confidence)
+
+
+func expire_pitches(now_ms: int) -> void:
+	## A disconnected input must not keep scoring its last note forever.
+	if _threaded:
+		# Only the DSP worker writes a voice's state. Queueing the check avoids
+		# clearing a fresh pitch between _detect() and _emit_pitch().
+		var stale := false
+		for v in voices:
+			stale = stale or (v.last_pitch_ms >= 0 and now_ms - v.last_pitch_ms > PITCH_TIMEOUT_MS)
+		if stale:
+			_qlock.lock()
+			_q_expire_ms = maxi(_q_expire_ms, now_ms)
+			_qlock.unlock()
+			_sem.post()
+		return
+	_expire_pitches(now_ms)
+
+
+func _expire_pitches(now_ms: int) -> void:
+	for i in voices.size():
+		var v := voices[i]
+		if v.last_pitch_ms >= 0 and now_ms - v.last_pitch_ms > PITCH_TIMEOUT_MS:
+			v.midi = NAN
+			v.reset_display_pitch()
+			v.confidence = 0.0
+			v.level = 0.0
+			v.last_pitch_ms = -1
+			if _threaded:
+				voice_pitch.emit.call_deferred(i, NAN, 0.0)
+				if i == 0:
+					pitch_detected.emit.call_deferred(NAN, 0.0)
+			else:
+				voice_pitch.emit(i, NAN, 0.0)
+				if i == 0:
+					pitch_detected.emit(NAN, 0.0)
 
 
 func analysis_rate() -> float:
@@ -400,13 +467,16 @@ func poll_udp() -> void:
 	var got := []
 	while _udp.get_available_packet_count() > 0:
 		var pkt := _udp.get_packet()
-		if pkt.size() < 12 or pkt[0] != 75 or pkt[1] != 77:
+		if pkt.size() < 12 or pkt.size() % 4 != 0 or pkt[0] != 75 or pkt[1] != 77 or pkt[3] != 0:
 			continue
-		got.append([_stream_voice(pkt[2]), pkt.slice(8).to_float32_array()])
+		var i := _stream_voice(pkt[2])
+		if i >= 0:
+			got.append([i, pkt.slice(8).to_float32_array()])
 	if got.is_empty():
 		return
 	_qlock.lock()
 	_q_ext.append_array(got)
+	_trim_external_queue()
 	_qlock.unlock()
 	if not _threaded:
 		_qlock.lock()
@@ -415,6 +485,26 @@ func poll_udp() -> void:
 		_qlock.unlock()
 		for e in ext:
 			feed_external(e[0], e[1])
+
+
+func _trim_external_queue() -> void:
+	## Called with the queue locked. Bound each singer independently so one
+	## fast stream cannot displace the other singer's microphone samples.
+	var max_samples := int(analysis_rate() * MAX_QUEUED_MS / 1000.0)
+	var counts := {}
+	var recent := []
+	for ei in range(_q_ext.size() - 1, -1, -1):
+		var e: Array = _q_ext[ei]
+		var remaining: int = max_samples - counts.get(e[0], 0)
+		if remaining <= 0:
+			continue
+		var xs: PackedFloat32Array = e[1]
+		if xs.size() > remaining:
+			xs = xs.slice(xs.size() - remaining)
+		recent.append([e[0], xs])
+		counts[e[0]] = counts.get(e[0], 0) + xs.size()
+	recent.reverse()
+	_q_ext = recent
 
 
 func _stream_voice(stream: int) -> int:

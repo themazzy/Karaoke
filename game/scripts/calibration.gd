@@ -28,11 +28,15 @@ var _levels: Array = []  # per voice: PackedFloat32Array of window RMS
 var _voiced: Array = []  # per voice: count of frames with a pitch
 var _player: AudioStreamPlayer
 var _result := {}
+## Temporary live gates, retained by voice identity so input edits cannot
+## restore another singer's old threshold onto a newly configured voice.
+var _original_gates: Array = []  # [MicVoice, original RMS]
 
 
 func start() -> void:
 	if mic == null or running:
 		return
+	_restore_gates()
 	running = true
 	_result = {"gates_db": [], "noise_db": [], "delay_ms": -1, "delays_ms": [],
 			"sing_db": [], "heard": [], "same_signal": false, "messages": []}
@@ -42,13 +46,19 @@ func start() -> void:
 
 func cancel() -> void:
 	if not running:
+		_restore_gates()
 		return
 	running = false
 	_phase = ""
 	if _player:
 		_player.stop()
-	if mic.measuring_delay:
+	_restore_gates()
+	if is_instance_valid(mic) and mic.measuring_delay:
 		mic.measure_delay_end()  # discards the recording; the signal is ignored
+
+
+func _exit_tree() -> void:
+	cancel()
 
 
 func _begin(phase: String, seconds: float) -> void:
@@ -90,6 +100,31 @@ func _finish_quiet() -> void:
 		var noise_db := linear_to_db(maxf(noise, 1e-6))
 		_result.noise_db.append(int(round(noise_db)))
 		_result.gates_db.append(gate_for_noise(noise_db))
+	_apply_measured_gates()
+
+
+func _apply_measured_gates() -> void:
+	# Validate singing with the measured threshold, even when the previous
+	# gate was too high to hear this singer. Only gates change: reconfiguring
+	# the input here could restart helpers or discard calibrated DSP history.
+	mic._dsp_lock.lock()
+	for i in mini(mic.voices.size(), _result.gates_db.size()):
+		var voice: MicVoice = mic.voices[i]
+		_original_gates.append([voice, voice.gate_rms])
+		voice.gate_rms = db_to_linear(float(_result.gates_db[i]))
+	mic._dsp_lock.unlock()
+
+
+func _restore_gates() -> void:
+	if _original_gates.is_empty():
+		return
+	if is_instance_valid(mic):
+		mic._dsp_lock.lock()
+		for saved in _original_gates:
+			var voice: MicVoice = saved[0]
+			voice.gate_rms = saved[1]
+		mic._dsp_lock.unlock()
+	_original_gates.clear()
 
 
 static func gate_for_noise(noise_db: float) -> int:
@@ -154,6 +189,7 @@ func _finish_sing() -> void:
 			_result.messages.append("Both players get exactly the same sound: the input is mono, or both mics are on one channel. Each mic needs its own channel (left and right).")
 	running = false
 	_phase = ""
+	_restore_gates()
 	finished.emit(_result)
 
 

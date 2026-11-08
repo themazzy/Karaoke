@@ -31,7 +31,8 @@ static func command_for(source: String) -> Array:
 	## login goes through the environment (see start), never the command line.
 	var args := [
 		"run", "--project", Settings.generator_dir, "karaoke-gen", "import", source,
-		"--out", Settings.songs_dir, "--json",
+		"--out", Settings.songs_dir, "--json", "--device",
+		"cuda" if Settings.import_device == "cuda" else "cpu",
 	]
 	if not Settings.use_usdb:
 		args.append("--no-usdb")
@@ -55,6 +56,7 @@ func start(source: String) -> Error:
 	OS.set_environment("PYTHONUTF8", "1")
 	OS.set_environment("PYTHONUNBUFFERED", "1")
 	_set_usdb_env()
+	_set_youtube_env()
 	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
 	if info.is_empty():
 		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → uv command)" % cmd[0], "")
@@ -106,6 +108,12 @@ static func _set_usdb_env() -> void:
 	OS.set_environment("USDB_PASSWORD", Settings.usdb_password if with_usdb else "")
 
 
+static func _set_youtube_env() -> void:
+	# Use only the private file the player selected. Never inspect browser
+	# profiles or put cookie material on a child process's command line.
+	OS.set_environment("KARAOKE_YOUTUBE_COOKIES", Settings.youtube_cookies_file.strip_edges())
+
+
 static func is_source(text: String) -> bool:
 	## A link, a USDB chart ("usdb:123") or an existing file: imported as is.
 	## Anything else is a song name to search on USDB.
@@ -151,6 +159,7 @@ func search(query: String) -> Error:
 		return OK
 	_join_search()
 	_set_usdb_env()
+	_set_youtube_env()
 	OS.set_environment("PYTHONIOENCODING", "utf-8")
 	OS.set_environment("PYTHONUTF8", "1")
 	searching = true

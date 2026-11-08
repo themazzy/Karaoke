@@ -51,3 +51,4 @@ core/build/
 !game/tests/fixtures/**/*.ogg
 !game/tests/fixtures/**/*.ogv
 .usdb-probe/
+.private/

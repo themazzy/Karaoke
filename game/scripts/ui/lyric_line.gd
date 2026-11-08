@@ -28,21 +28,39 @@ func _ready() -> void:
 	custom_minimum_size.y = font_size * 1.35
 	resized.connect(func():
 		_layout()
+		queue_redraw()
+		_fill.queue_redraw()
 		_update_fill())
 	_fill = Control.new()
 	_fill.clip_contents = true
 	_fill.mouse_filter = MOUSE_FILTER_IGNORE
 	_fill.draw.connect(func(): _draw_text(fill_color, false, _fill))
 	add_child(_fill)
+	_layout()
+	_update_fill()
 
 
 func set_notes(notes: Array) -> void:
 	_notes = []
 	for n in notes:
-		if n.text != "~":
-			_notes.append(n)
+		var text: String = n.text
+		if text.strip_edges() == "~":
+			# A melisma changes pitch while holding the same syllable. Keep its
+			# entire sung duration in the wipe without changing the chart itself.
+			if not _notes.is_empty():
+				_notes[-1].d = maxf(_notes[-1].d, n.t + n.d - _notes[-1].t)
+				# USDB often places the word-ending space on its last held note.
+				# Generated charts may already put that space on the syllable.
+				var prior: String = _notes[-1].text
+				if text != text.rstrip(" \t\r\n") and not prior.is_empty() \
+						and prior == prior.rstrip(" \t\r\n"):
+					_notes[-1].text += " "
+		else:
+			_notes.append(n.duplicate())
 	_layout()
 	queue_redraw()
+	if _fill:
+		_fill.queue_redraw()
 	_update_fill()
 
 
@@ -66,7 +84,7 @@ func _layout() -> void:
 		_measure()
 		if _total <= avail:
 			break
-		_size -= 2
+		_size = maxi(min_font_size, _size - 2)
 
 
 func _measure() -> void:
@@ -108,7 +126,6 @@ func _draw() -> void:
 func _update_fill() -> void:
 	if _fill:
 		_fill.size = Vector2(clampf(_x0() + fill_x(), 0.0, size.x) if wipe else 0.0, size.y)
-		_fill.queue_redraw()
 
 
 func _x0() -> float:

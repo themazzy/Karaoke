@@ -49,6 +49,9 @@ static func from_dict(data: Dictionary, path := "") -> SongMap:
 
 
 func _read(data: Dictionary) -> void:
+	error = _structure_error(data)
+	if error != "":
+		return
 	if data.get("format") != "karaoke-map":
 		error = "not a karaoke map"
 		return
@@ -96,6 +99,53 @@ func _read(data: Dictionary) -> void:
 		error = "the chart has no notes"
 		return
 	select_part(0)
+
+
+static func _structure_error(data: Dictionary) -> String:
+	# A malformed import belongs in the library as an unplayable song; it must
+	# not abort the entire library scan with a typed assignment or loop error.
+	if not _numeric_fields(data, ["version"]):
+		return "invalid map version"
+	for key in ["meta", "audio"]:
+		if typeof(data.get(key, {})) != TYPE_DICTIONARY:
+			return "%s must be an object" % key
+	if not _numeric_fields(data.get("meta", {}), ["duration_ms"]) \
+			or not _numeric_fields(data.get("audio", {}), ["offset_ms"]):
+		return "invalid song timing"
+	var video = data.get("video")
+	if video != null and (typeof(video) != TYPE_DICTIONARY \
+			or not _numeric_fields(video, ["offset_ms"])):
+		return "invalid video settings"
+	if typeof(data.get("tracks", [])) != TYPE_ARRAY:
+		return "tracks must be an array"
+	for track in data.get("tracks", []):
+		if typeof(track) != TYPE_DICTIONARY or typeof(track.get("lines", [])) != TYPE_ARRAY:
+			return "invalid track"
+		var last_end := -INF
+		for chart_line in track.get("lines", []):
+			if typeof(chart_line) != TYPE_DICTIONARY \
+					or typeof(chart_line.get("notes", [])) != TYPE_ARRAY \
+					or not _numeric_fields(chart_line, ["start_ms", "end_ms"]):
+				return "invalid lyric line"
+			for note in chart_line.get("notes", []):
+				if typeof(note) != TYPE_DICTIONARY or not _numeric_fields(note, ["t", "d", "pitch"]):
+					return "invalid note"
+				var start := int(note.get("t", 0))
+				if start < last_end:
+					return "notes overlap or are out of order"
+				last_end = start + maxi(1, int(note.get("d", 1)))
+				if str(note.get("type", "normal")) not in SCORED_TYPES + ["freestyle"]:
+					return "unknown note type"
+	return ""
+
+
+static func _numeric_fields(data: Dictionary, keys: Array) -> bool:
+	for key in keys:
+		if data.has(key):
+			var value = data[key]
+			if typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)):
+				return false
+	return true
 
 
 func select_part(i: int) -> void:
@@ -159,6 +209,11 @@ static func find_line(in_lines: Array, time_ms: float, hint := 0) -> int:
 static func line_text(line: Dictionary) -> String:
 	var s := ""
 	for n in line.notes:
-		if n.text != "~":
-			s += n.text
+		var text: String = n.text
+		if text.strip_edges() == "~":
+			# A held syllable can end its word on the continuation note.
+			if text != text.rstrip(" \t\r\n") and not s.is_empty() and s == s.rstrip(" \t\r\n"):
+				s += " "
+		else:
+			s += text
 	return s.strip_edges()

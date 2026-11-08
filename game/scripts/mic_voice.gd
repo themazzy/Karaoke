@@ -13,6 +13,8 @@ const CHANNEL_NAMES := ["Both channels", "Left channel", "Right channel"]
 var channel := Channel.MIX
 ## Last detected MIDI pitch, NAN while silent or unclear.
 var midi := NAN
+## Median-filtered pitch for drawing; scoring always uses the raw `midi`.
+var display_midi := NAN
 var confidence := 0.0
 ## RMS of the last window, 0..1, for a level meter (before bleed removal).
 var level := 0.0
@@ -20,6 +22,8 @@ var level := 0.0
 var bleed := 0.0
 ## Quieter than this RMS counts as silence (noise gate).
 var gate_rms := 0.01
+## Software microphone boost, applied equally to local and helper samples.
+var input_gain := 1.0
 ## Subtract the game's music from the mic before detecting.
 var remove_bleed := true
 ## Input device name ("" = system default).
@@ -29,6 +33,8 @@ var device := ""
 var external := false
 ## Helper packets received, for the settings screen.
 var packets := 0
+## Wall-clock time of the last detection; -1 before capture or after a timeout.
+var last_pitch_ms := -1
 
 var _buf := PackedFloat32Array()
 var _since := 0
@@ -41,6 +47,7 @@ var _blk_n := 0
 ## Speaker-to-mic delay in samples at 16 kHz, -1 = unknown.
 var lag := -1
 var _lag_check := 0
+var _display_history := PackedFloat32Array()
 
 
 func sample(f: Vector2) -> float:
@@ -75,6 +82,7 @@ func feed_samples(xs: PackedFloat32Array, hub: MicInput) -> bool:
 
 
 func _push(x: float, hub: MicInput) -> void:
+	x *= input_gain
 	_buf.append(x)
 	_since += 1
 	_envelope(x, hub)
@@ -91,11 +99,35 @@ func _detect(hub: MicInput) -> bool:
 	bleed = 0.0
 	if remove_bleed:
 		win = _subtract_bleed(win, hub)
-	var r := PitchDetector.detect(win, hub.analysis_rate(), 0.15, 70.0, 1100.0, gate_rms)
+	# Opening needs the full gate; an already voiced note can fade a little
+	# without repeatedly dropping in and out at the threshold.
+	var active_gate := gate_rms * (0.7 if is_finite(midi) else 1.0)
+	var r := PitchDetector.detect(win, hub.analysis_rate(), 0.15, 70.0, 1100.0, active_gate)
 	confidence = r.y
 	midi = PitchDetector.hz_to_midi(r.x) if r.x > 0.0 and r.y >= MicInput.MIN_CONFIDENCE \
 			and bleed < MicInput.BLEED_SILENCE else NAN
+	_update_display_pitch()
 	return true
+
+
+func reset_display_pitch() -> void:
+	display_midi = NAN
+	_display_history.clear()
+
+
+func _update_display_pitch() -> void:
+	if not is_finite(midi):
+		reset_display_pitch()
+		return
+	if _display_history.is_empty():
+		# Seed the median with the first confident note for an immediate attack.
+		_display_history = PackedFloat32Array([midi, midi, midi])
+	else:
+		_display_history.remove_at(0)
+		_display_history.append(midi)
+	var ordered := _display_history.duplicate()
+	ordered.sort()
+	display_midi = ordered[1]
 
 
 func _envelope(x: float, hub: MicInput) -> void:
@@ -113,7 +145,7 @@ func _envelope(x: float, hub: MicInput) -> void:
 	_lag_check += 1
 	if _lag_check >= 50 and not hub.measuring_delay:  # re-estimate twice a second
 		_lag_check = 0
-		var est := hub.lag_blocks(env, int(MicInput.MAX_LAG_MS / 10.0))
+		var est := hub.lag_blocks(env, int(MicInput.MAX_LAG_MS * hub.analysis_rate() / (1000.0 * MicInput.BLOCK)))
 		if est >= 0:
 			lag = est * MicInput.BLOCK
 

@@ -3,7 +3,7 @@ extends Control
 ## vocal, and for each part being sung a lane with the note highway of the
 ## current line and its lyrics. One or two players, each on their own mic and
 ## with their own score; in a duet each player can take a different part.
-## Esc pauses, V toggles the original vocals, - and + change their volume.
+## Esc pauses, V toggles original vocals, Up/Down or -/+ change their volume.
 
 const Main := preload("res://scripts/ui/main.gd")
 const NoteHighway := preload("res://scripts/ui/note_highway.gd")
@@ -11,6 +11,7 @@ const LyricLine := preload("res://scripts/ui/lyric_line.gd")
 const PLAYER_COLORS := [Color("#7df9c8"), Color("#ff9f43")]
 const LEAD_IN_S := 1.0
 const TRAIL_KEEP_MS := 15000.0
+const GUIDE_REPEAT_MS := 120
 
 var app  # main.gd
 var song: SongMap
@@ -42,6 +43,7 @@ var _video_check := 0.0
 var _video_started := false
 var _hint_left := 0.0
 var _tail_ms := -1.0  # scoring time left after the audio has ended
+var _guide_repeat_at_ms := 0
 
 
 func _ready() -> void:
@@ -119,7 +121,7 @@ func _ready() -> void:
 		_guide = _player(vocals)
 		_set_guide(Settings.guide_vocal)
 	if _hint_left <= 0.0:
-		_show_hint("Esc pause   ·   V original vocals   ·   - / + their volume", 5.0)
+		_show_hint("Esc pause   ·   V original vocals   ·   ↑ / ↓ volume (also - / +)", 5.0)
 	get_tree().create_timer(LEAD_IN_S).timeout.connect(_start)
 
 
@@ -273,24 +275,29 @@ func _process(delta: float) -> void:
 			_finish()
 			return
 	var chart_t := audio_ms() - song.offset_ms
-	var score_t: float = chart_t - Settings.player_delay(0) - mic.window_ms * 0.5
 	for p in players:
-		var sung: float = mic.voice(p.voice).midi
+		var voice := mic.voice(p.voice)
+		var sung: float = voice.midi
+		var display_sung: float = voice.display_midi
 		# Each mic has its own delay (another device, another path).
 		var t: float = chart_t - Settings.player_delay(p.voice) - mic.window_ms * 0.5
 		p.scorer.feed(t, sung)
+		p.pointer["score_ms"] = t
 		var lane: Dictionary = p.lane
-		# The pointer: current pitch near the current (or coming) line's notes.
-		var near: int = lane.line if lane.line >= 0 else mini(lane.hint, lane.lines.size() - 1)
-		if is_nan(sung):
+		# Captured singing belongs to historical t, even if playback has moved
+		# into a new phrase/register. Fold its octave against that same phrase.
+		var sung_line := SongMap.find_line(lane.lines, t, lane.hint)
+		var near: int = sung_line if sung_line >= 0 else lane.lines.size() - 1
+		if is_nan(display_sung):
 			p.pointer.now = NAN
 		elif near >= 0:
-			var shown := Scorer.display_pitch(sung, _target_pitch(lane.lines[near], t))
+			var shown := Scorer.display_pitch(display_sung, _target_pitch(lane.lines[near], t))
+			if is_finite(p.pointer.now):
+				shown = lerpf(p.pointer.now, shown, 1.0 - exp(-maxf(0.0, delta) / 0.05))
 			p.pointer.now = shown
 			p.pointer.last = shown
-		if lane.line >= 0 and not is_nan(sung):
-			var target := _target_pitch(lane.lines[lane.line], t)
-			p.trail.append(Vector2(t, Scorer.display_pitch(sung, target)))
+		if sung_line >= 0 and not is_nan(p.pointer.now):
+			p.trail.append(Vector2(t, p.pointer.now))
 			while p.trail.size() > 0 and p.trail[0].x < t - TRAIL_KEEP_MS:
 				p.trail.pop_front()
 		var pts := str(p.scorer.score(t))
@@ -299,7 +306,9 @@ func _process(delta: float) -> void:
 	for lane in lanes:
 		_update_line(lane, chart_t)
 		lane.highway.time_ms = chart_t
-		lane.highway.score_ms = score_t
+		# Only historical voice feedback uses microphone compensation. Note
+		# arrivals and lyric cues follow playback, including over Moonlight.
+		lane.highway.score_ms = chart_t - Settings.player_delay(lane.players[0].voice) - mic.window_ms * 0.5
 		lane.now.set_time(chart_t)
 		done = done and lane.line < 0 and chart_t > 0.0
 	if done and not _all_done:
@@ -342,6 +351,16 @@ static func _target_pitch(line: Dictionary, t: float) -> float:
 			best_d = d
 			best = n.pitch
 	return best
+
+
+func _scoring_complete() -> bool:
+	# The final syllable can still be arriving from the mic after the lyrics
+	# disappear. Enter must wait for every singer's compensated scoring clock.
+	var chart_t := audio_ms() - song.offset_ms
+	for p in players:
+		if chart_t - Settings.player_delay(p.voice) - app.mic.window_ms * 0.5 < song.end_ms():
+			return false
+	return true
 
 
 func _sync_video(force: bool) -> void:
@@ -407,16 +426,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			set_paused(not _paused)
 		get_viewport().set_input_as_handled()
-	elif event is InputEventKey and event.pressed and not _paused \
-			and event.keycode in [KEY_MINUS, KEY_EQUAL, KEY_PLUS, KEY_KP_SUBTRACT, KEY_KP_ADD]:
-		var up: bool = event.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD]
-		change_guide_volume(10 if up else -10)
+	elif event is InputEventKey and event.pressed and not _paused and not _ended \
+			and event.keycode in [KEY_UP, KEY_DOWN, KEY_MINUS, KEY_EQUAL, KEY_PLUS, KEY_KP_SUBTRACT, KEY_KP_ADD]:
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused is LineEdit or focused is TextEdit:
+			return
+		var now := Time.get_ticks_msec()
+		if not event.echo or now >= _guide_repeat_at_ms:
+			var up: bool = event.keycode in [KEY_UP, KEY_EQUAL, KEY_PLUS, KEY_KP_ADD]
+			change_guide_volume(5 if up else -5)
+			_guide_repeat_at_ms = now + GUIDE_REPEAT_MS
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_toggle_guide") and not _paused:
 		_set_guide(not Settings.guide_vocal, true)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_accept") and _started and not _paused and _all_done \
-			and audio_ms() - song.offset_ms > song.end_ms():
+			and _scoring_complete():
 		_finish()
 		get_viewport().set_input_as_handled()
 

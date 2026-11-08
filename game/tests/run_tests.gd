@@ -6,6 +6,7 @@ extends Node
 
 const LibraryScreen := preload("res://scripts/ui/library_screen.gd")
 const SingScreen := preload("res://scripts/ui/sing_screen.gd")
+const NoteHighway := preload("res://scripts/ui/note_highway.gd")
 const FIXTURES := "res://tests/fixtures"
 
 var failures := 0
@@ -32,7 +33,8 @@ func _run() -> void:
 			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
 			test_library_scan, test_two_mics, test_delay_measure, test_calibration_helpers,
-			test_part_choices, test_player_settings, test_external_mic, test_usdb_search]:
+			test_part_choices, test_player_settings, test_external_mic, test_usdb_search,
+			test_note_highway, test_malformed_song_map]:
 		_current = t.get_method()
 		t.call()
 	_current = "test_importer_cancel"
@@ -43,6 +45,31 @@ func _run() -> void:
 	await test_two_players()
 	_current = "test_lyric_wipe"
 	await test_lyric_wipe()
+	_current = "test_audio_regressions"
+	preload("res://tests/audio_regressions.gd").run(check)
+	_current = "test_youtube_auth"
+	preload("res://tests/auth_regressions.gd").run(check)
+	_current = "test_import_device"
+	preload("res://tests/device_regressions.gd").run(check)
+	_current = "test_mic_sensitivity"
+	test_mic_sensitivity()
+	_current = "test_pointer_pipeline"
+	await preload("res://tests/pointer_regressions.gd").run(self, check)
+	_current = "test_note_labels"
+	preload("res://tests/note_label_regressions.gd").run(check)
+	_current = "test_word_ribbons"
+	preload("res://tests/ribbon_regressions.gd").run(check)
+	_current = "test_melisma_text"
+	await preload("res://tests/melisma_text_regressions.gd").run(self, check)
+	_current = "test_guide_volume"
+	await preload("res://tests/guide_volume_regressions.gd").run(self, check)
+	_current = "test_calibration_gates"
+	await preload("res://tests/calibration_gate_regressions.gd").run(self, check)
+	_current = "test_singing_timing"
+	await test_singing_timing()
+	# Audio playback resources are released on the next audio mix after their
+	# nodes leave the tree. Allow that mix before checking shutdown cleanliness.
+	await get_tree().create_timer(0.1).timeout
 	_current = "isolation"
 	check(FileAccess.get_md5("user://settings.cfg") == real_before, "the player's own settings are untouched")
 	print("%d checks, %d failed" % [checks, failures])
@@ -56,6 +83,31 @@ func check(cond: bool, what: String) -> void:
 		printerr("FAIL %s: %s" % [_current, what])
 
 
+func test_mic_sensitivity() -> void:
+	var old_gains: Array = Settings.player_gains.duplicate()
+	var old_path: String = Settings.path
+	Settings.path = "user://test_sensitivity_settings.cfg"
+	Settings.player_gains = [200, 300]
+	Settings.save_settings()
+	Settings.player_gains = [100, 100]
+	Settings.load_settings()
+	check(Settings.player_gains == [200, 300], "microphone sensitivity is saved per singer")
+	var mic := MicInput.new()
+	mic.configure([MicVoice.Channel.MIX], [-43], [], [200])
+	check(mic.voice(0).input_gain == 2.0, "configured sensitivity reaches the microphone analysis")
+	mic.voice(0).midi = 69.0
+	mic.voice(0)._update_display_pitch()
+	mic.configure([MicVoice.Channel.MIX], [-43], [], [300])
+	check(mic.voice(0).input_gain == 3.0 and is_nan(mic.voice(0).display_midi),
+			"a sensitivity change discards buffers and display history at the old gain")
+	mic.configure([MicVoice.Channel.MIX], [-43], [], [9999])
+	check(mic.voice(0).input_gain == 8.0, "microphone gain stays within its supported range")
+	mic.free()
+	Settings.player_gains = old_gains
+	Settings.path = old_path
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_sensitivity_settings.cfg"))
+
+
 func sine(hz: float, rate: float, n: int, amp := 0.5) -> PackedFloat32Array:
 	var a := PackedFloat32Array()
 	a.resize(n)
@@ -67,6 +119,58 @@ func sine(hz: float, rate: float, n: int, amp := 0.5) -> PackedFloat32Array:
 func chart() -> Array:
 	## Two lines: normal + golden, then rap + freestyle.
 	return SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES.path_join("Test Artist - Sine Song"))).lines
+
+
+func test_note_highway() -> void:
+	var hw := NoteHighway.new()
+	hw.size = Vector2(1920, 440)
+	var notes := chart().duplicate(true)
+	# A later phrase in another register used to make visible notes drift up/down.
+	notes.append({"start_ms": 6000, "end_ms": 9000, "notes": [
+			{"t": 6000, "d": 3000, "pitch": 88, "type": "normal"}]})
+	hw.lines = notes
+	var note_y := hw.y_of(69.0)
+	var note_x := hw.x_of(6000.0)
+	for t in [500.0, 3000.0, 6500.0, 9500.0]:
+		hw.time_ms = t
+		hw.score_ms = t
+		hw.set_line(notes[2], 2)
+		hw._process(1.0)
+		check(is_equal_approx(hw.y_of(69.0), note_y), "note height stays fixed at %.0f ms" % t)
+		check(hw.x_of(6000.0) < note_x, "notes scroll left at %.0f ms" % t)
+		note_x = hw.x_of(6000.0)
+	check(hw.y_of(88.0) > 0.0 and hw.y_of(64.0) < hw.size.y, "the fixed scale fits the whole part")
+	check(is_equal_approx(hw.x_of(hw.score_ms), 640.0), "due notes meet the pointer at one third")
+	hw.time_ms = 1000.0
+	hw.score_ms = 768.0  # 200 ms TV/mic delay plus the analysis half-window
+	check(is_equal_approx(hw.x_of(1000.0), 640.0),
+			"a 200 ms TV/mic calibration keeps the note cue on the music clock")
+	check(hw.x_of(hw.score_ms) < 640.0,
+			"historical scored singing is drawn behind the current playback cue")
+	var singer := {"now": NAN, "last": NAN, "color": Color("#7df9c8")}
+	var idle := hw._pointer_position(singer)
+	check(idle.is_equal_approx(Vector2(640, 220)), "the pointer is visible before the first voice")
+	check(hw._pointer_color(singer) == Color("#8a8a8a"), "the quiet pointer is opaque grey")
+	singer.now = 69.0
+	singer.last = 69.0
+	var singing := hw._pointer_position(singer)
+	check(singing.x == idle.x and is_equal_approx(singing.y, note_y), "pitch changes only the pointer height")
+	check(hw._pointer_color(singer) == Color.WHITE, "detected voice turns the pointer white")
+	singer.now = NAN
+	check(hw._pointer_position(singer) == singing, "silence holds the last pitch")
+	check(hw._pointer_color(singer) == Color("#8a8a8a"), "silence returns the pointer to grey")
+	singer.now = 127.0
+	check(hw._pointer_position(singer).y >= 19.0, "a high pitch keeps the whole pointer visible")
+	singer.now = 0.0
+	check(hw._pointer_position(singer).y <= hw.size.y - 19.0, "a low pitch keeps the whole pointer visible")
+	hw.size = Vector2(1280, 240)
+	check(is_equal_approx(hw._pointer_position(singer).x, 1280.0 / 3.0), "the anchor follows the screen width")
+	hw.lines = []
+	singer.now = NAN
+	singer.last = NAN
+	check(hw._pointer_position(singer).is_equal_approx(Vector2(1280.0 / 3.0, 120.0)),
+			"an empty chart still has a visible idle pointer")
+	hw.free()
 
 
 func test_pitch_detector() -> void:
@@ -677,10 +781,90 @@ func test_lyric_wipe() -> void:
 	check(half > 0.0 and absf(half - one * 0.5) < 1.0, "the fill moves smoothly through a syllable (%.0f of %.0f)" % [half, one])
 	l.set_time(9999.0)
 	check(absf(l.fill_x() - l._total) < 0.5, "the whole line fills at its end")
+	var melisma := [{"t": 0, "d": 200, "text": "Hold", "type": "normal"},
+			{"t": 200, "d": 800, "text": "~", "type": "normal"}]
+	l.set_notes(melisma)
+	l.set_time(500.0)
+	check(absf(l.fill_x() - l._total * 0.5) < 0.5, "melisma wipe spans the entire held syllable")
+	check(melisma[0].d == 200, "lyric display preserves the original scoring durations")
 	l.font_size = 400
 	l._layout()
 	check(l._total <= l.size.x, "a long line shrinks to fit (%.0f px)" % l._total)
 	l.queue_free()
+
+
+func test_singing_timing() -> void:
+	var settings = get_tree().root.get_node("Settings")
+	var old_count: int = settings.player_count
+	var old_delays: Array = settings.player_delays.duplicate()
+	settings.player_count = 2
+	settings.player_delays = [40, 300]
+	var main: Control = load("res://scenes/main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	main.show_sing(SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES).path_join("Duo - Two Voices")), [0, 1])
+	await get_tree().process_frame
+	var sing = main.screen
+	# Drive the screen with a fixed audio clock, independently of real hardware.
+	sing._started = true
+	sing._music.stream_paused = true
+	sing._music.play()
+	sing._last_audio_ms = 1000.0
+	sing._process(0.0)
+	check(is_equal_approx(sing.lanes[0].highway.score_ms - sing.lanes[1].highway.score_ms, 260.0),
+			"each duet lane uses its own microphone delay")
+	for lane in sing.lanes:
+		check(is_equal_approx(lane.highway.time_ms, lane.now._time),
+				"note cues and lyric highlighting use the same playback clock")
+		check(is_equal_approx(lane.highway.x_of(1000.0), lane.highway.size.x * NoteHighway.NOW_AT),
+				"a due note reaches the pointer on time with different calibrated microphones")
+	check(is_equal_approx(sing.players[0].pointer.score_ms - sing.players[1].pointer.score_ms, 260.0),
+			"voice feedback keeps each singer's compensated historical timestamp")
+	# Playback has entered a new register while the arriving mic still describes
+	# the preceding phrase. The historic trail must not jump up an octave.
+	var lane: Dictionary = sing.lanes[0]
+	lane.lines = [
+		{"start_ms": 0, "end_ms": 1000, "notes": [
+			{"t": 0, "d": 1000, "pitch": 69, "text": "Hold ", "type": "normal"}]},
+		{"start_ms": 1000, "end_ms": 2000, "notes": [
+			{"t": 1000, "d": 1000, "pitch": 81, "text": "High", "type": "normal"}]}]
+	lane.line = 0
+	lane.hint = 0
+	settings.player_delays[0] = 200
+	main.mic.voices[0].midi = 69.0
+	main.mic.voices[0].display_midi = 69.0
+	sing.players[0].pointer.now = NAN
+	sing._last_audio_ms = 1050.0
+	sing._process(0.0)
+	sing._process(0.0)
+	check(lane.line == 1 and not sing.players[0].trail.is_empty()
+			and is_equal_approx(sing.players[0].trail[-1].y, 69.0),
+			"delayed singing keeps the preceding phrase's pitch at a register boundary")
+	sing._last_audio_ms = sing.song.end_ms() + sing.song.offset_ms + 150.0
+	check(not sing._scoring_complete(), "results wait for the slower singer's final syllable")
+	sing._last_audio_ms += 1000.0
+	check(sing._scoring_complete(), "results are available after both scoring clocks finish")
+	main.queue_free()
+	await get_tree().process_frame
+	settings.player_count = old_count
+	settings.player_delays = old_delays
+
+
+func test_malformed_song_map() -> void:
+	var valid := {"format": "karaoke-map", "version": 1, "meta": {"title": "Test"},
+		"audio": {}, "tracks": [{"lines": [{"notes": [
+			{"t": 100, "d": 100, "pitch": 60, "text": "Test", "type": "normal"}]}]}]}
+	check(SongMap.from_dict(valid).is_valid(), "a minimal map remains playable")
+	for field in ["meta", "audio", "tracks"]:
+		var broken: Dictionary = valid.duplicate(true)
+		broken[field] = "broken"
+		check(not SongMap.from_dict(broken).is_valid(), "malformed %s is reported safely" % field)
+	for value in [null, "broken", [1]]:
+		var broken: Dictionary = valid.duplicate(true)
+		broken.tracks[0].lines[0].notes[0] = value
+		check(not SongMap.from_dict(broken).is_valid(), "malformed note is reported safely")
+	var overlap: Dictionary = valid.duplicate(true)
+	overlap.tracks[0].lines[0].notes.append({"t": 150, "d": 100})
+	check(not SongMap.from_dict(overlap).is_valid(), "overlapping notes cannot break scoring")
 
 
 func test_external_mic() -> void:

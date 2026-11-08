@@ -13,6 +13,8 @@ var mic: MicInput
 var _gen: LineEdit
 var _songs: LineEdit
 var _uv: LineEdit
+var _youtube_cookies: LineEdit
+var _import_device: OptionButton
 var _guide: CheckBox
 var _usdb: CheckBox
 var _usdb_user: LineEdit
@@ -48,6 +50,18 @@ func _init() -> void:
 	_uv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_uv.tooltip_text = "uv, or its full path if it is not on PATH"
 	_row(general, "uv command", _uv)
+	_import_device = OptionButton.new()
+	_import_device.add_item("CPU (slower, avoids GPU processing)")
+	_import_device.add_item("GPU (faster, uses the graphics card)")
+	_row(general, "Import processing", _import_device)
+	_youtube_cookies = _path_row(general, "YouTube sign-in (optional)", true)
+	_youtube_cookies.placeholder_text = "Private cookies.txt file, if YouTube asks you to sign in"
+	_youtube_cookies.tooltip_text = "Choose a Netscape cookies.txt file you supply. Keep it private: it can grant access to your account. Leave blank to import without sign-in. Browser cookies are never read automatically."
+	var youtube_help := LinkButton.new()
+	youtube_help.text = "How to export YouTube sign-in cookies"
+	youtube_help.pressed.connect(func():
+		OS.shell_open("https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies"))
+	_row(general, "", youtube_help)
 	_usdb = _check(general, "USDB charts", "Use a hand-made chart from usdb.animux.de when there is one")
 	_usdb_user = LineEdit.new()
 	_usdb_user.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -71,7 +85,7 @@ func _init() -> void:
 		_p.append(_player_rows(m, i))
 	_calibrate = Button.new()
 	_calibrate.text = "Calibrate…"
-	_calibrate.tooltip_text = "Measures the room's quiet level and the mic delay, and checks each mic (about 20 s)."
+	_calibrate.tooltip_text = "Measures the room's quiet level and the mic delay, and checks each mic (about 20 s). For TV/Moonlight, connect the stream first and play the clicks through the TV speakers."
 	_calibrate.pressed.connect(_start_calibration)
 	_row(m, "Calibration", _calibrate)
 	_calibrate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -81,12 +95,13 @@ func _init() -> void:
 	_cal_status.add_theme_color_override("font_color", Color("#ffc94d"))
 	_row(m, "", _cal_status)
 	_bleed = _check(m, "Speaker sound", "Ignore the music coming from the speakers")
-	_monitor = _check(m, "Hear yourself", "Play my voice through the speakers while singing")
-	_monitor_vol = _slider(m, "Voice volume", 0, 800, 10, "%d %%")
-	_monitor_vol.tooltip_text = "Above 100 % boosts a quiet mic (up to 8x, +18 dB). If it is still quiet, turn on Microphone Boost in Windows."
+	_monitor = _check(m, "Hear yourself", "Play microphones through the speakers (adds delay)")
+	_monitor.tooltip_text = "For TV/Moonlight, leave this off and hear each other naturally. For amplified voices, connect the microphones directly to a local mixer or karaoke speaker. Headset sidetone is another option when wearing headphones. Pitch detection works with this off."
+	_monitor_vol = _slider(m, "Playback volume", 0, 800, 10, "%d %%")
+	_monitor_vol.tooltip_text = "Changes only how loudly you hear your voice. For quiet-voice pitch detection, use Mic sensitivity above."
 	_reverb = _slider(m, "Reverb", 0, 100, 5, "%d %%")
 	var note := Label.new()
-	note.text = "A low-cut filter always removes hum and rumble below 90 Hz. Hearing yourself through the TV can echo: Moonlight adds delay. Headphones work best."
+	note.text = "TV / Moonlight: leave Hear yourself off to hear each other naturally. For amplified voices, route microphones directly to a local mixer or karaoke speaker. Calibrate with Moonlight connected and sound playing through the TV; this aligns scoring, not audible voice playback."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = 1200
 	note.add_theme_font_size_override("font_size", 22)
@@ -98,6 +113,7 @@ func _init() -> void:
 	_dir_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_dir_dialog.use_native_dialog = true
 	_dir_dialog.dir_selected.connect(func(p): if _dir_target: _dir_target.text = p)
+	_dir_dialog.file_selected.connect(func(p): if _dir_target: _dir_target.text = p)
 	add_child(_dir_dialog)
 	confirmed.connect(_save)
 	canceled.connect(_revert_live)
@@ -107,6 +123,8 @@ func open() -> void:
 	_gen.text = Settings.generator_dir
 	_songs.text = Settings.songs_dir
 	_uv.text = Settings.uv_command
+	_import_device.select(1 if Settings.import_device == "cuda" else 0)
+	_youtube_cookies.text = Settings.youtube_cookies_file
 	_usdb.button_pressed = Settings.use_usdb
 	_usdb_user.text = Settings.usdb_user
 	_usdb_pass.text = Settings.usdb_password
@@ -128,6 +146,7 @@ func open() -> void:
 		_p[i].name.text = Settings.player_names[i]
 		_p[i].channel.select(Settings.player_channels[i])
 		_p[i].gate.value = Settings.player_gates[i]
+		_p[i].gain.value = Settings.player_gains[i]
 		_p[i].delay.value = Settings.player_delays[i]
 	_cal_status.text = ""
 	_show_player_rows()
@@ -193,6 +212,11 @@ func _player_rows(grid: GridContainer, i: int) -> Dictionary:
 	lvl.add_child(p.state)
 	p.rows.append(_row(grid, "  Level", lvl))
 	p.rows.append(lvl)
+	p.gain = _slider(grid, "  Mic sensitivity", 25, 800, 25, "%d %%")
+	p.gain.tooltip_text = "Raise this if quiet singing is not detected. This changes pitch detection, independently of Hear yourself. Calibrate the noise gate after changing sensitivity."
+	p.gain.value_changed.connect(func(_v): _apply_live())
+	p.rows.append(p.gain.get_parent())
+	p.rows.append(_last_label)
 	p.gate = _slider(grid, "  Noise gate", -70, -10, 1, "%d dB")
 	p.gate.tooltip_text = "Sound quieter than this counts as silence. Set it just above the level you see when you are quiet, or use Calibrate."
 	p.gate.value_changed.connect(func(_v): _apply_live())
@@ -233,11 +257,13 @@ func _apply_live() -> void:
 	var channels := []
 	var gates := []
 	var devices := []
+	var gains := []
 	for i in n:
 		channels.append(MicVoice.Channel.MIX if n == 1 else _p[i].channel.selected)
 		gates.append(int(_p[i].gate.value))
 		devices.append(_device_of(i))
-	mic.configure(channels, gates, devices)
+		gains.append(int(_p[i].gain.value))
+	mic.configure(channels, gates, devices, gains)
 
 
 func _revert_live() -> void:
@@ -299,6 +325,8 @@ func _save() -> void:
 	Settings.generator_dir = _gen.text.strip_edges()
 	Settings.songs_dir = _songs.text.strip_edges()
 	Settings.uv_command = _uv.text.strip_edges() if _uv.text.strip_edges() != "" else "uv"
+	Settings.youtube_cookies_file = _youtube_cookies.text.strip_edges()
+	Settings.import_device = "cuda" if _import_device.selected == 1 else "cpu"
 	Settings.use_usdb = _usdb.button_pressed
 	Settings.usdb_user = _usdb_user.text.strip_edges()
 	Settings.usdb_password = _usdb_pass.text
@@ -311,6 +339,7 @@ func _save() -> void:
 		Settings.player_names[i] = _p[i].name.text.strip_edges()
 		Settings.player_channels[i] = _p[i].channel.selected
 		Settings.player_gates[i] = int(_p[i].gate.value)
+		Settings.player_gains[i] = int(_p[i].gain.value)
 	Settings.remove_bleed = _bleed.button_pressed
 	Settings.monitor = _monitor.button_pressed
 	Settings.monitor_volume = int(_monitor_vol.value)
@@ -381,7 +410,7 @@ func _slider(grid: GridContainer, label: String, lo: float, hi: float, step: flo
 	return s
 
 
-func _path_row(grid: GridContainer, label: String) -> LineEdit:
+func _path_row(grid: GridContainer, label: String, choose_file := false) -> LineEdit:
 	var box := HBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var edit := LineEdit.new()
@@ -391,7 +420,14 @@ func _path_row(grid: GridContainer, label: String) -> LineEdit:
 	b.text = "…"
 	b.pressed.connect(func():
 		_dir_target = edit
-		_dir_dialog.current_dir = edit.text
+		_dir_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if choose_file else FileDialog.FILE_MODE_OPEN_DIR
+		_dir_dialog.filters = PackedStringArray(["*.txt ; Netscape cookies.txt"]) if choose_file else PackedStringArray()
+		_dir_dialog.title = "Choose private YouTube cookies.txt" if choose_file else "Choose folder"
+		if edit.text != "":
+			if choose_file:
+				_dir_dialog.current_path = edit.text
+			else:
+				_dir_dialog.current_dir = edit.text
 		_dir_dialog.popup_centered_ratio(0.6))
 	box.add_child(b)
 	_row(grid, label, box)

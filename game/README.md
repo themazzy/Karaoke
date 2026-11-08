@@ -16,17 +16,37 @@ ready.
 Songs live in `Songs/` next to `game/` and `generator/` by default; change the
 folders, the uv command, the microphone and its delay in **Settings**.
 
+If YouTube requests sign-in, **Settings → General → YouTube sign-in (optional)**
+accepts a private exported `cookies.txt` file. See the
+[export instructions](../generator/README.md#youtube-asks-you-to-sign-in).
+Keep that file private; clearing the setting turns sign-in use off.
+
+Imports use **CPU processing** by default to keep model inference off the graphics
+card. This is slower. Settings → General → **Import processing** can explicitly
+enable GPU processing. After a GPU/driver failure, restart the game and keep CPU
+selected; completed import steps can be reused. The 2D game uses Godot's
+Compatibility renderer instead of Forward+.
+
 ## Singing
 
 - Notes scroll from right to left towards your pointer, a third of the way in;
-  higher notes are higher up. The trail behind the pointer is your voice; hit
-  parts of a note light up.
+  higher notes are higher up. The pitch scale stays fixed throughout the song.
+  The trail behind the pointer is your voice; hit parts of a note light up.
+  Larger rounded note bars contain their sung syllables, with the complete current
+  lyric line below and the next line preview in solo play. Very short bars
+  omit their small label; longer labels shrink or truncate to stay inside the
+  correct musical duration. Held-syllable markers are not shown as words.
+  Syllables and held notes in one word form a single filled body with solid
+  angled bridges from each bar's end to the next bar's beginning. The middle
+  of each syllable bar stays flat. Rounded ends and small gaps separate words.
+  Note timings stay exact.
 - Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
-- Gold notes are worth double, grey outlined notes are freestyle (not scored),
+- Gold notes are worth double, grey notes are freestyle (not scored),
   purple rap notes only need a voice.
 - **Esc** pauses (resume, restart, original vocals, back). **V** turns the original
   singer's voice on or off (the separated vocal track, mixed under the music);
-  **-** and **+** change its volume. Settings has the same switch and a volume slider.
+  **↑ / ↓** raise/lower its volume; **- / +** also work. A brief message shows
+  the current volume. Settings has the same switch and a volume slider.
 - Duets show **Sing as** in the library: pick a singer's part before you start.
 - Songs marked **USDB** use a hand-made chart from usdb.animux.de. Enter your free USDB
   login in Settings → General (it is stored only on this PC); without it, songs are
@@ -35,8 +55,9 @@ folders, the uv command, the microphone and its delay in **Settings**.
   Find / Import. Pick a chart from the USDB results; the game downloads the YouTube video
   that chart was timed to, so the lyrics fit from the start. Links and files still work.
 - Lyrics fill with colour smoothly through each syllable as it is sung.
-- An arrow per singer always shows the pitch you sing (dimmed at your last note
-  while you are quiet), on top of the trail of your voice.
+- An arrow per singer stays a third of the way from the left and moves up and
+  down with your pitch. It starts grey in the middle, turns white when voice is
+  detected, and stays grey at your last pitch while you are quiet.
 - If hits seem to register late, raise **Mic delay** in Settings (or press
   **Calibrate…**); lower it if early.
 
@@ -60,15 +81,42 @@ folders, the uv command, the microphone and its delay in **Settings**.
 - **Low-cut filter**: always on, removes hum and rumble below 90 Hz.
 - **Noise gate**: anything quieter counts as silence. The live level meter shows
   where you are; set the gate just above your level when you are quiet.
+- **Mic sensitivity**: raises the microphone signal used for pitch detection.
+  If only loud singing registers, try 200 %, then calibrate the noise gate. This
+  is independent of the volume at which you hear yourself. Short pitch glitches
+  are filtered for the pointer; scoring still uses the raw detected pitch.
 - **Ignore the music from the speakers** (on by default): the game knows what it
   plays, finds it in the mic signal (delay and loudness are measured continuously,
   up to 500 ms) and subtracts it before detecting your pitch. Without it, a loud
   TV or the original vocals could score points on their own.
-- **Hear yourself**: your voice through the speakers while singing, with its own
-  volume and reverb. It is delayed by the audio driver and, on a TV, by Moonlight,
-  so headphones work best.
+- **Hear yourself**: software playback of your voice, off by default. Leave it
+  off if delayed feedback disrupts singing; detection/scoring still work. For
+  immediate feedback use headset sidetone or an audio interface's direct monitor.
+  The playback-volume and reverb controls affect this delayed playback only.
+  Mic delay calibration compensates scoring; it cannot remove audible delay.
 
 Pitch detection and the speaker-sound removal run on a background thread.
+
+## Singing together on a TV through Moonlight
+
+Stream the game's music and picture to the TV. Leave **Hear yourself** off so
+everyone hears their own voices naturally in the room without an additional
+delayed copy from the TV. Microphone analysis, pitch pointers and scoring still
+work. The original artist's guide vocal is a separate backing-track control.
+
+Connect Moonlight and select the TV's final audio output before running
+**Calibrate…**. During the clicks step, point the microphones at the TV speakers.
+This measures the streaming/output/input timing for scoring; it cannot make live
+microphone playback arrive earlier. Repeat calibration if the audio route changes.
+Note arrival and lyric highlighting follow the music together; microphone delay
+only compensates scoring and the historical voice trail, not the cue to sing.
+
+For amplified live vocals, use a local microphone receiver/mixer or karaoke
+speaker that plays the microphones directly, alongside the game music. A separate
+microphone feed still needs to reach the PC for scoring, with an independent
+channel/input for each singer. Avoid feeding the same mixed pair of singers into
+both player inputs. The current game supports two PC microphone inputs/channels;
+the Android phone-microphone app and four-player support remain planned work.
 
 ## Code
 

@@ -22,6 +22,9 @@ var _scored_lines := 0
 var _cursor := 0
 var _last_t := NAN
 var _points := 0.0
+var _line_offsets := PackedInt32Array()
+var _line_hit_ms := PackedFloat64Array()
+var _line_full_ms := PackedFloat64Array()
 
 
 func setup(chart_lines: Array, difficulty := 1) -> void:
@@ -31,13 +34,20 @@ func setup(chart_lines: Array, difficulty := 1) -> void:
 	state.clear()
 	_total_weight = 0.0
 	_scored_lines = 0
+	_line_offsets.clear()
+	_line_hit_ms.clear()
+	_line_full_ms.clear()
 	for li in lines.size():
+		_line_offsets.append(flat.size())
+		_line_hit_ms.append(0.0)
+		_line_full_ms.append(0.0)
 		var any_scored := false
 		for n in lines[li].notes:
 			var w := 0.0
 			if n.type in SongMap.SCORED_TYPES:
 				w = n.d * (2.0 if n.type == "golden" else 1.0)
 				any_scored = true
+				_line_full_ms[li] += n.d
 			flat.append({"line": li, "note": n, "weight": w})
 			state.append({"hit_ms": 0.0, "total_ms": 0.0, "runs": []})
 			_total_weight += w
@@ -83,6 +93,7 @@ func feed(t_ms: float, sung_midi: float) -> void:
 			st.total_ms += b - a
 			if _is_hit(n, sung_midi):
 				st.hit_ms += b - a
+				_line_hit_ms[flat[i].line] += b - a
 				_points += NOTE_POINTS * flat[i].weight / _total_weight * (b - a) / n.d
 				var runs: Array = st.runs
 				if not runs.is_empty() and absf(runs[-1][1] - a) < 1.0:
@@ -93,7 +104,7 @@ func feed(t_ms: float, sung_midi: float) -> void:
 
 
 func _is_hit(n: Dictionary, sung_midi: float) -> bool:
-	if is_nan(sung_midi):
+	if not is_finite(sung_midi):
 		return false
 	if n.type == "rap":
 		return true
@@ -101,24 +112,13 @@ func _is_hit(n: Dictionary, sung_midi: float) -> bool:
 
 
 func note_state(line_index: int, note_index: int) -> Dictionary:
-	var k := 0
-	for li in line_index:
-		k += lines[li].notes.size()
-	return state[k + note_index]
+	return state[_line_offsets[line_index] + note_index]
 
 
 func line_ratio(line_index: int) -> float:
 	## Hit share of the line's scored note time, 0..1.
-	var k := 0
-	for li in line_index:
-		k += lines[li].notes.size()
-	var hit := 0.0
-	var full := 0.0
-	for j in lines[line_index].notes.size():
-		if flat[k + j].weight > 0.0:
-			hit += state[k + j].hit_ms
-			full += flat[k + j].note.d
-	return hit / full if full > 0.0 else 0.0
+	var full := _line_full_ms[line_index]
+	return _line_hit_ms[line_index] / full if full > 0.0 else 0.0
 
 
 func line_bonus(line_index: int) -> float:

@@ -25,6 +25,7 @@ jobs:
       - name: Run tests
         # Godot can exit 0 after a script error, so the summary line is checked too.
         run: |
-          ./godot --headless --path game res://tests/run_tests.tscn 2>&1 | tee test.log
+          # A script parse error leaves the scene running forever, hence the timeout.
+          timeout 600 ./godot --headless --path game res://tests/run_tests.tscn 2>&1 | tee test.log
           grep -q " 0 failed" test.log
           ! grep -q "SCRIPT ERROR" test.log

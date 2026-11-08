@@ -18,7 +18,8 @@ func _ready() -> void:
 
 
 func _run() -> void:
-	for t in [test_pitch_detector, test_mic_input, test_scorer_perfect, test_scorer_silent_and_wrong,
+	for t in [test_pitch_detector, test_mic_input, test_noise_gate, test_bleed_lag, test_bleed_subtract,
+			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
 			test_library_scan]:
 		_current = t.get_method()
@@ -338,3 +339,113 @@ func test_importer_cancel() -> void:
 	settings.generator_dir = old_gen
 	settings.songs_dir = old_songs
 	imp.queue_free()
+
+
+func music(rate: float, n: int, seed := 3) -> PackedFloat32Array:
+	## Stand-in for what the speakers play: a sung-like 220 Hz tone (the worst
+	## case, like the guide vocal), a quieter second note and noise.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var a := PackedFloat32Array()
+	a.resize(n)
+	for i in n:
+		var t := i / rate
+		var saw := fposmod(220.0 * t, 1.0) * 2.0 - 1.0
+		var saw2 := fposmod(277.18 * t, 1.0) * 2.0 - 1.0
+		# Slow loudness changes give the envelope something to lock on to.
+		var amp := 0.5 + 0.4 * sin(TAU * 1.3 * t) * sin(TAU * 0.37 * t)
+		a[i] = amp * (0.35 * saw + 0.05 * saw2 + rng.randf_range(-0.03, 0.03))
+	return a
+
+
+func test_noise_gate() -> void:
+	var quiet := sine(220.0, 16000.0, 1024, 0.02)  # about -37 dBFS RMS
+	check(PitchDetector.detect(quiet, 16000.0).x > 0.0, "default gate lets -37 dB through")
+	check(PitchDetector.detect(quiet, 16000.0, 0.15, 70.0, 1100.0, db_to_linear(-30.0)).x == 0.0,
+			"a -30 dB gate silences it")
+
+
+func test_bleed_lag() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var env_ref := PackedFloat32Array()
+	for i in 400:
+		env_ref.append(absf(rng.randf_range(0.0, 1.0)) * (1.0 + sin(i * 0.2)))
+	var env_mic := PackedFloat32Array()
+	for i in 400:
+		env_mic.append((env_ref[i - 17] if i >= 17 else 0.0) * 0.4 + rng.randf_range(0.0, 0.05))
+	check(MicInput.estimate_lag(env_mic, env_ref, 50) == 17, "speaker delay found (%d blocks)" % MicInput.estimate_lag(env_mic, env_ref, 50))
+	var silent := PackedFloat32Array()
+	silent.resize(400)
+	check(MicInput.estimate_lag(env_mic, silent, 50) == -1, "no delay without speaker sound")
+
+
+func test_bleed_subtract() -> void:
+	var ref := music(16000.0, 8000)
+	var d := 3000 + 37  # speaker delay; ref_end is given 37 samples off
+	var win := PackedFloat32Array()
+	win.resize(1024)
+	var end := 7000
+	for i in 1024:
+		win[i] = 0.35 * ref[end - d + 37 - 1024 + i]
+	var res: Array = MicInput.subtract_reference(win, ref, end - d, 96)
+	check(res[1] > 0.95, "pure speaker sound is almost all removed (%.2f)" % res[1])
+	check(PitchDetector.rms(res[0]) < 0.1 * PitchDetector.rms(win), "residual is quiet")
+	var voice := sine(330.0, 16000.0, 1024, 0.3)
+	var mix := PackedFloat32Array()
+	mix.resize(1024)
+	for i in 1024:
+		mix[i] = win[i] + voice[i]
+	var res2: Array = MicInput.subtract_reference(mix, ref, end - d, 96)
+	check(res2[1] < MicInput.BLEED_SILENCE, "a voice over the music is not treated as bleed (%.2f)" % res2[1])
+	var r := PitchDetector.detect(res2[0], 16000.0)
+	check(absf(r.x - 330.0) < 4.0, "the voice is found after subtraction (%.1f Hz)" % r.x)
+	var before := PitchDetector.detect(win, 16000.0)
+	check(before.x > 0.0, "without subtraction the music itself has a pitch (%.1f Hz)" % before.x)
+
+
+func _run_pipeline(remove: bool, with_voice: bool) -> Array:
+	var mic := MicInput.new()
+	var rate := AudioServer.get_mix_rate()
+	mic._decim = maxi(1, int(round(rate / MicInput.RATE)))
+	mic.remove_bleed = remove
+	var n := int(rate * 4.0)
+	var ref := music(rate, n)
+	var delay := int(rate * 0.12)  # speakers -> mic
+	var voice := sine(330.0, rate, n, 0.25)
+	var got := []
+	mic.pitch_detected.connect(func(m, _c): got.append(m))
+	var chunk := 480  # 10 ms
+	var us := 0
+	for start in range(0, n - chunk, chunk):
+		var rf := PackedVector2Array()
+		var mf := PackedVector2Array()
+		for i in range(start, start + chunk):
+			rf.append(Vector2(ref[i], ref[i]))
+			var m := 0.4 * ref[i - delay] if i >= delay else 0.0
+			if with_voice:
+				m += voice[i]
+			mf.append(Vector2(m, m))
+		var t0 := Time.get_ticks_usec()
+		mic.feed_reference(rf)
+		mic.feed_stereo(mf)
+		us += Time.get_ticks_usec() - t0
+	mic.free()
+	# Only the last 2 s, once the delay has been found.
+	return [got.slice(got.size() / 2), us]
+
+
+func test_bleed_pipeline() -> void:
+	var off: Array = _run_pipeline(false, false)
+	var off_hits: int = off[0].filter(func(m): return not is_nan(m)).size()
+	check(off_hits > off[0].size() / 2, "without removal the speakers give a pitch (%d/%d)" % [off_hits, off[0].size()])
+	var on: Array = _run_pipeline(true, false)
+	var on_hits: int = on[0].filter(func(m): return not is_nan(m)).size()
+	check(on_hits <= on[0].size() / 10, "with removal the speakers alone are silence (%d/%d)" % [on_hits, on[0].size()])
+	var voice: Array = _run_pipeline(true, true)
+	var good: int = voice[0].filter(func(m): return not is_nan(m) and absf(m - PitchDetector.hz_to_midi(330.0)) < 0.5).size()
+	check(good >= voice[0].size() * 0.8, "a voice over the speakers is still heard (%d/%d)" % [good, voice[0].size()])
+	var ms_per_s: float = voice[1] / 4000.0
+	print("mic DSP: %.0f ms/s without bleed removal, %.0f ms/s with it" % [off[1] / 4000.0, ms_per_s])
+	# It runs on its own thread; this guards against it becoming far too slow.
+	check(ms_per_s < 2.0 * (off[1] / 4000.0) + 20.0, "bleed removal costs less than the pitch detection itself")

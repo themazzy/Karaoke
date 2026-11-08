@@ -159,12 +159,19 @@ func _build_pause_panel() -> void:
 	_pause_panel = center
 
 
+func _exit_tree() -> void:
+	if app and app.mic:
+		app.mic.set_monitoring(false)
+
+
 func _player(path: String) -> AudioStreamPlayer:
 	var stream := AudioStreamOggVorbis.load_from_file(path)
 	if stream == null:
 		return null
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
+	# Through the Music bus, whose capture lets the mic ignore the speakers.
+	p.bus = MicInput.MUSIC_BUS
 	add_child(p)
 	return p
 
@@ -173,6 +180,7 @@ func _start() -> void:
 	if _ended or not is_inside_tree():
 		return
 	_started = true
+	app.mic.set_monitoring(true)
 	_music.play()
 	if _guide:
 		_guide.play()
@@ -333,6 +341,7 @@ func set_paused(on: bool) -> void:
 		return
 	_paused = on
 	_pause_panel.visible = on
+	app.mic.set_monitoring(not on)
 	if _music:
 		_music.stream_paused = on
 	if _guide:
@@ -388,6 +397,7 @@ func _finish() -> void:
 	if _ended:
 		return
 	_ended = true
+	app.mic.set_monitoring(false)
 	if _music:
 		_music.stop()
 	if _guide:

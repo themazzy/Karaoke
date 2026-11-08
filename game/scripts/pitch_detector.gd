@@ -9,13 +9,13 @@ const MIN_RMS := 0.01
 
 
 static func detect(samples: PackedFloat32Array, sample_rate: float, threshold := 0.15,
-		fmin := 70.0, fmax := 1100.0) -> Vector2:
+		fmin := 70.0, fmax := 1100.0, min_rms := MIN_RMS) -> Vector2:
 	## Returns Vector2(hz, confidence). hz = 0 when unvoiced or too quiet.
 	var n := samples.size()
 	var w := n / 2
 	var tau_min := maxi(2, int(sample_rate / fmax))
 	var tau_max := mini(int(sample_rate / fmin), w - 2)
-	if tau_max <= tau_min or rms(samples) < MIN_RMS:
+	if tau_max <= tau_min or rms(samples) < min_rms:
 		return Vector2.ZERO
 	# Difference function d(tau) and its cumulative mean normalised form.
 	var cmnd := PackedFloat32Array()

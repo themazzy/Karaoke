@@ -19,6 +19,14 @@ var mic_latency_ms := 60
 var guide_vocal := false
 ## Its volume when on, 0..100 %.
 var guide_volume := 40
+## Mic: quieter than this (dBFS RMS) is silence.
+var mic_gate_db := -40
+## Subtract what the speakers play from the mic before detecting pitch.
+var remove_bleed := true
+## Hear yourself through the speakers while singing, with reverb (0..100 %).
+var monitor := false
+var monitor_volume := 60
+var monitor_reverb := 35
 
 
 func _ready() -> void:
@@ -47,6 +55,11 @@ func load_settings() -> void:
 	mic_latency_ms = cfg.get_value("audio", "mic_latency_ms", 60)
 	guide_vocal = cfg.get_value("audio", "guide_vocal", false)
 	guide_volume = clampi(cfg.get_value("audio", "guide_volume", 40), 0, 100)
+	mic_gate_db = clampi(cfg.get_value("mic", "gate_db", -40), -70, -10)
+	remove_bleed = cfg.get_value("mic", "remove_bleed", true)
+	monitor = cfg.get_value("mic", "monitor", false)
+	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 100)
+	monitor_reverb = clampi(cfg.get_value("mic", "monitor_reverb", 35), 0, 100)
 
 
 func save_settings() -> void:
@@ -59,6 +72,11 @@ func save_settings() -> void:
 	cfg.set_value("audio", "mic_latency_ms", mic_latency_ms)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
 	cfg.set_value("audio", "guide_volume", guide_volume)
+	cfg.set_value("mic", "gate_db", mic_gate_db)
+	cfg.set_value("mic", "remove_bleed", remove_bleed)
+	cfg.set_value("mic", "monitor", monitor)
+	cfg.set_value("mic", "monitor_volume", monitor_volume)
+	cfg.set_value("mic", "monitor_reverb", monitor_reverb)
 	cfg.save(PATH)
 
 

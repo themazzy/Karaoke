@@ -146,6 +146,7 @@ func _ready() -> void:
 	add_child(_file_dialog)
 
 	_settings = SettingsDialog.new()
+	_settings.mic = app.mic
 	_settings.saved.connect(refresh)
 	add_child(_settings)
 

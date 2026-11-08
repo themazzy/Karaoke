@@ -28,6 +28,21 @@ folders, the uv command, the microphone and its delay in **Settings**.
   **-** and **+** change its volume. Settings has the same switch and a volume slider.
 - If hits seem to register late, raise **Mic delay** in Settings; lower it if early.
 
+## Microphone (Settings → Microphone)
+
+- **Low-cut filter**: always on, removes hum and rumble below 90 Hz.
+- **Noise gate**: anything quieter counts as silence. The live level meter shows
+  where you are; set the gate just above your level when you are quiet.
+- **Ignore the music from the speakers** (on by default): the game knows what it
+  plays, finds it in the mic signal (delay and loudness are measured continuously,
+  up to 500 ms) and subtracts it before detecting your pitch. Without it, a loud
+  TV or the original vocals could score points on their own.
+- **Hear yourself**: your voice through the speakers while singing, with its own
+  volume and reverb. It is delayed by the audio driver and, on a TV, by Moonlight,
+  so headphones work best.
+
+Pitch detection and the speaker-sound removal run on a background thread.
+
 ## Code
 
 | File | What it does |
@@ -35,7 +50,7 @@ folders, the uv command, the microphone and its delay in **Settings**.
 | `scripts/settings.gd` | Autoload `Settings`, saved to `user://settings.cfg` |
 | `scripts/song_map.gd` | Loads a song folder (`song.json`, see `docs/map-format.md`) |
 | `scripts/importer.gd` | Runs the generator and turns its JSON lines into signals |
-| `scripts/mic_input.gd` | Microphone capture, 16 kHz, pitch every 40 ms |
+| `scripts/mic_input.gd` | Mic buses and effects, speaker-sound removal, pitch every 40 ms (worker thread) |
 | `scripts/pitch_detector.gd` | YIN pitch detection |
 | `scripts/scorer.gd` | Scoring rules |
 | `scripts/ui/*.gd` | Library, settings, sing screen, note highway, results |

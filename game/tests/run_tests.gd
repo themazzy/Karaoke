@@ -18,6 +18,16 @@ func _ready() -> void:
 
 
 func _run() -> void:
+	# Never touch the player's own settings and scores: the tests save both.
+	# The in-memory settings keep their loaded values until a test changes them.
+	var settings = get_tree().root.get_node_or_null("Settings")
+	if settings:
+		settings.path = "user://test_settings.cfg"
+	Scores.path = "user://test_scores.cfg"
+	var real_before := FileAccess.get_md5("user://settings.cfg")
+	for f in ["user://test_settings.cfg", "user://test_scores.cfg"]:
+		if FileAccess.file_exists(f):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	for t in [test_pitch_detector, test_mic_input, test_noise_gate, test_bleed_lag, test_bleed_subtract,
 			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
@@ -33,6 +43,8 @@ func _run() -> void:
 	await test_two_players()
 	_current = "test_lyric_wipe"
 	await test_lyric_wipe()
+	_current = "isolation"
+	check(FileAccess.get_md5("user://settings.cfg") == real_before, "the player's own settings are untouched")
 	print("%d checks, %d failed" % [checks, failures])
 	get_tree().quit(1 if failures > 0 else 0)
 

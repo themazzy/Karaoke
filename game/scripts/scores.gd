@@ -2,24 +2,25 @@ class_name Scores
 extends RefCounted
 ## Best score per song folder, kept in user://scores.cfg.
 
-const PATH := "user://scores.cfg"
+## Where scores are kept (the tests use their own file).
+static var path := "user://scores.cfg"
 
 
 static func best(song_dir: String) -> int:
 	var cfg := ConfigFile.new()
-	cfg.load(PATH)
+	cfg.load(path)
 	return int(cfg.get_value("best", _key(song_dir), -1))
 
 
 static func record(song_dir: String, score: int) -> bool:
 	## Stores the score if it beats the old best. True for a new best.
 	var cfg := ConfigFile.new()
-	cfg.load(PATH)
+	cfg.load(path)
 	var key := _key(song_dir)
 	if score <= int(cfg.get_value("best", key, -1)):
 		return false
 	cfg.set_value("best", key, score)
-	cfg.save(PATH)
+	cfg.save(path)
 	return true
 
 

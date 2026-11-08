@@ -1,7 +1,9 @@
 extends Node
 ## Player settings, saved to user://settings.cfg. Autoloaded as `Settings`.
 
-const PATH := "user://settings.cfg"
+## Where settings are kept. The tests point this elsewhere so they never
+## overwrite the player's own settings.
+var path := "user://settings.cfg"
 const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 
 ## Folder of the Python generator (contains pyproject.toml).
@@ -65,7 +67,7 @@ func default_repo_dir() -> String:
 
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(PATH)  # missing file: defaults below
+	cfg.load(path)  # missing file: defaults below
 	var repo := default_repo_dir()
 	generator_dir = cfg.get_value("paths", "generator_dir", repo.path_join("generator"))
 	songs_dir = cfg.get_value("paths", "songs_dir", repo.path_join("Songs"))
@@ -115,7 +117,7 @@ func save_settings() -> void:
 	cfg.set_value("usdb", "enabled", use_usdb)
 	cfg.set_value("usdb", "user", usdb_user)
 	cfg.set_value("usdb", "password", usdb_password)
-	cfg.save(PATH)
+	cfg.save(path)
 
 
 func player_channel(i: int) -> int:

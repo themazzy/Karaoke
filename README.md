@@ -17,9 +17,9 @@ Import any song (a local file or a YouTube link), and the generator builds a pla
 ## Milestones
 
 1. **M1 Generator CLI**: audio or YouTube link to `song.json`
-2. **M2 Playable game**: playback, note highway, scoring with a local mic
+2. **M2 Playable game**: playback, note highway, scoring with a local mic, plus paste-a-link import and the song library (pulled forward from M4)
 3. **M3 Phone as mic**: Android app, UDP pitch stream, latency calibration
-4. **M4 Import in game**: import screen, chart editor, library
+4. **M4 Chart editor**: fix lyrics, timing and notes in the game
 5. **M5 Party features**: up to 4 singers, duets, difficulty
 6. **M6 Release 1.0**
 

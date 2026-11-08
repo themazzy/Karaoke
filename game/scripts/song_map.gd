@@ -1,0 +1,133 @@
+class_name SongMap
+extends RefCounted
+## A song folder: song.json (format "karaoke-map" v1, see docs/map-format.md)
+## plus the audio, video and cover files it names.
+
+const SUPPORTED_VERSION := 1
+const SCORED_TYPES := ["normal", "golden", "rap"]
+
+var dir := ""
+var title := ""
+var artist := ""
+var language := ""
+var duration_ms := 0
+var audio := {}  # original / instrumental / vocals -> file name
+var offset_ms := 0  # added to every note time
+var video_file := ""
+var video_offset_ms := 0
+var cover_file := ""
+## [{start_ms, end_ms, notes: [{t, d, pitch, text, type}]}], first track only.
+var lines: Array = []
+var error := ""
+
+
+static func load_dir(path: String) -> SongMap:
+	var song := SongMap.new()
+	song.dir = path
+	var json_path := path.path_join("song.json")
+	if not FileAccess.file_exists(json_path):
+		song.error = "no song.json"
+		return song
+	var data = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	if typeof(data) != TYPE_DICTIONARY:
+		song.error = "song.json is not valid JSON"
+		return song
+	song._read(data)
+	return song
+
+
+static func from_dict(data: Dictionary, path := "") -> SongMap:
+	var song := SongMap.new()
+	song.dir = path
+	song._read(data)
+	return song
+
+
+func _read(data: Dictionary) -> void:
+	if data.get("format") != "karaoke-map":
+		error = "not a karaoke map"
+		return
+	if int(data.get("version", 0)) > SUPPORTED_VERSION:
+		error = "made by a newer generator (version %d); update the game" % int(data.version)
+		return
+	var meta: Dictionary = data.get("meta", {})
+	title = str(meta.get("title", dir.get_file()))
+	artist = str(meta.get("artist", ""))
+	language = str(meta.get("language", ""))
+	duration_ms = int(meta.get("duration_ms", 0))
+	cover_file = str(meta.get("cover", ""))
+	audio = data.get("audio", {})
+	offset_ms = int(audio.get("offset_ms", 0))
+	var video = data.get("video")
+	if typeof(video) == TYPE_DICTIONARY:
+		video_file = str(video.get("file", ""))
+		video_offset_ms = int(video.get("offset_ms", 0))
+	var tracks: Array = data.get("tracks", [])
+	if tracks.is_empty():
+		error = "no tracks"
+		return
+	for line in tracks[0].get("lines", []):
+		var notes := []
+		for n in line.get("notes", []):
+			notes.append({
+				"t": int(n.get("t", 0)), "d": maxi(1, int(n.get("d", 1))),
+				"pitch": int(n.get("pitch", 60)), "text": str(n.get("text", "")),
+				"type": str(n.get("type", "normal")),
+			})
+		if notes.is_empty():
+			continue
+		lines.append({
+			"start_ms": int(line.get("start_ms", notes[0].t)),
+			"end_ms": int(line.get("end_ms", notes[-1].t + notes[-1].d)),
+			"notes": notes,
+		})
+	if lines.is_empty():
+		error = "the chart has no notes"
+
+
+func is_valid() -> bool:
+	return error == ""
+
+
+func display_name() -> String:
+	return "%s - %s" % [artist, title] if artist != "" else title
+
+
+func file(key: String) -> String:
+	## Absolute path of audio[key] ("original", "instrumental", "vocals"), or "".
+	var name := str(audio.get(key, ""))
+	return dir.path_join(name) if name != "" and FileAccess.file_exists(dir.path_join(name)) else ""
+
+
+func video_path() -> String:
+	return dir.path_join(video_file) if video_file != "" and FileAccess.file_exists(dir.path_join(video_file)) else ""
+
+
+func cover_path() -> String:
+	for name in [cover_file, "cover.jpg", "cover.png"]:
+		if name != "" and FileAccess.file_exists(dir.path_join(name)):
+			return dir.path_join(name)
+	return ""
+
+
+func end_ms() -> int:
+	return lines[-1].end_ms if not lines.is_empty() else 0
+
+
+func line_at(time_ms: float, hint := 0) -> int:
+	## Index of the line to show at time_ms: the current one, or the next one
+	## during a pause. -1 after the last line. `hint` speeds up forward scans.
+	var i := clampi(hint, 0, lines.size())
+	while i > 0 and time_ms < lines[i - 1].end_ms:
+		i -= 1
+	while i < lines.size() and time_ms >= lines[i].end_ms:
+		i += 1
+	return i if i < lines.size() else -1
+
+
+static func line_text(line: Dictionary) -> String:
+	var s := ""
+	for n in line.notes:
+		if n.text != "~":
+			s += n.text
+	return s.strip_edges()

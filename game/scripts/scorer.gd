@@ -1,0 +1,163 @@
+class_name Scorer
+extends RefCounted
+## Scores a performance against one chart track. Feed it the sung pitch once
+## per frame with an increasing chart time.
+##
+## Rules (docs/map-format.md): pitch is compared as pitch class, so any octave
+## counts; notes are worth 9,000 points split by duration (golden notes count
+## double), lines add a 1,000-point bonus split evenly; freestyle notes are not
+## scored and rap notes only need a voice.
+
+const NOTE_POINTS := 9000.0
+const LINE_POINTS := 1000.0
+const TOLERANCE := [1.5, 1.0, 0.5]  # semitones, by difficulty
+
+var tolerance := 1.0
+var lines: Array = []
+## Per note (same order as `flat`): {hit_ms, total_ms, runs: [[t0, t1], ...]}
+var state: Array = []
+var flat: Array = []  # notes in time order: {line, note, weight}
+var _total_weight := 0.0
+var _scored_lines := 0
+var _cursor := 0
+var _last_t := NAN
+var _points := 0.0
+
+
+func setup(chart_lines: Array, difficulty := 1) -> void:
+	lines = chart_lines
+	tolerance = TOLERANCE[clampi(difficulty, 0, 2)]
+	flat.clear()
+	state.clear()
+	_total_weight = 0.0
+	_scored_lines = 0
+	for li in lines.size():
+		var any_scored := false
+		for n in lines[li].notes:
+			var w := 0.0
+			if n.type in SongMap.SCORED_TYPES:
+				w = n.d * (2.0 if n.type == "golden" else 1.0)
+				any_scored = true
+			flat.append({"line": li, "note": n, "weight": w})
+			state.append({"hit_ms": 0.0, "total_ms": 0.0, "runs": []})
+			_total_weight += w
+		if any_scored:
+			_scored_lines += 1
+	_cursor = 0
+	_last_t = NAN
+	_points = 0.0
+
+
+static func pitch_distance(sung: float, target: float) -> float:
+	## Distance in semitones ignoring octaves, 0..6.
+	var d := fposmod(sung - target, 12.0)
+	return minf(d, 12.0 - d)
+
+
+static func display_pitch(sung: float, target: float) -> float:
+	## The sung pitch moved to the octave nearest the target, for drawing.
+	var d := fposmod(sung - target + 6.0, 12.0) - 6.0
+	return target + d
+
+
+func feed(t_ms: float, sung_midi: float) -> void:
+	## sung_midi is NAN when the singer is silent or unclear.
+	if is_nan(_last_t):
+		_last_t = t_ms
+		return
+	var dt := t_ms - _last_t
+	if dt <= 0.0:
+		return
+	var t0 := _last_t
+	_last_t = t_ms
+	while _cursor < flat.size() and flat[_cursor].note.t + flat[_cursor].note.d <= t0:
+		_cursor += 1
+	var i := _cursor
+	# Credit every note overlapping (t0, t_ms]; usually just one.
+	while i < flat.size() and flat[i].note.t < t_ms:
+		var n: Dictionary = flat[i].note
+		var a := maxf(t0, n.t)
+		var b := minf(t_ms, n.t + n.d)
+		if b > a and flat[i].weight > 0.0:
+			var st: Dictionary = state[i]
+			st.total_ms += b - a
+			if _is_hit(n, sung_midi):
+				st.hit_ms += b - a
+				_points += NOTE_POINTS * flat[i].weight / _total_weight * (b - a) / n.d
+				var runs: Array = st.runs
+				if not runs.is_empty() and absf(runs[-1][1] - a) < 1.0:
+					runs[-1][1] = b
+				else:
+					runs.append([a, b])
+		i += 1
+
+
+func _is_hit(n: Dictionary, sung_midi: float) -> bool:
+	if is_nan(sung_midi):
+		return false
+	if n.type == "rap":
+		return true
+	return pitch_distance(sung_midi, n.pitch) <= tolerance
+
+
+func note_state(line_index: int, note_index: int) -> Dictionary:
+	var k := 0
+	for li in line_index:
+		k += lines[li].notes.size()
+	return state[k + note_index]
+
+
+func line_ratio(line_index: int) -> float:
+	## Hit share of the line's scored note time, 0..1.
+	var k := 0
+	for li in line_index:
+		k += lines[li].notes.size()
+	var hit := 0.0
+	var full := 0.0
+	for j in lines[line_index].notes.size():
+		if flat[k + j].weight > 0.0:
+			hit += state[k + j].hit_ms
+			full += flat[k + j].note.d
+	return hit / full if full > 0.0 else 0.0
+
+
+func line_bonus(line_index: int) -> float:
+	return LINE_POINTS / _scored_lines * line_ratio(line_index) if _scored_lines > 0 else 0.0
+
+
+func score(until_ms := INF) -> int:
+	## Note points so far plus the bonus of every line that has ended.
+	var total := _points
+	for li in lines.size():
+		if lines[li].end_ms <= until_ms:
+			total += line_bonus(li)
+	return int(round(total))
+
+
+func summary() -> Dictionary:
+	var hit := 0
+	var golden_hit := 0
+	var scored := 0
+	var golden := 0
+	for i in flat.size():
+		if flat[i].weight <= 0.0:
+			continue
+		scored += 1
+		var good: bool = state[i].hit_ms >= 0.5 * flat[i].note.d
+		hit += int(good)
+		if flat[i].note.type == "golden":
+			golden += 1
+			golden_hit += int(good)
+	var s := score()
+	return {
+		"score": s, "notes": scored, "notes_hit": hit,
+		"golden": golden, "golden_hit": golden_hit, "rating": rating(s),
+	}
+
+
+static func rating(s: int) -> String:
+	for r in [[9000, "Superstar"], [7500, "Lead singer"], [6000, "Rising star"],
+			[4000, "Amateur"], [2000, "Shower singer"]]:
+		if s >= r[0]:
+			return r[1]
+	return "Warming up"

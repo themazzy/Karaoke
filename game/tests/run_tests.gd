@@ -1,0 +1,238 @@
+extends Node
+## Headless tests, run as a scene so the Settings autoload exists:
+##   godot --headless --path game --import
+##   godot --headless --path game res://tests/run_tests.tscn
+## Exits with 1 if anything failed.
+
+const LibraryScreen := preload("res://scripts/ui/library_screen.gd")
+const SingScreen := preload("res://scripts/ui/sing_screen.gd")
+const FIXTURES := "res://tests/fixtures"
+
+var failures := 0
+var checks := 0
+var _current := ""
+
+
+func _ready() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	for t in [test_pitch_detector, test_mic_input, test_scorer_perfect, test_scorer_silent_and_wrong,
+			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
+			test_library_scan]:
+		_current = t.get_method()
+		t.call()
+	_current = "test_app_smoke"
+	await test_app_smoke()
+	print("%d checks, %d failed" % [checks, failures])
+	get_tree().quit(1 if failures > 0 else 0)
+
+
+func check(cond: bool, what: String) -> void:
+	checks += 1
+	if not cond:
+		failures += 1
+		printerr("FAIL %s: %s" % [_current, what])
+
+
+func sine(hz: float, rate: float, n: int, amp := 0.5) -> PackedFloat32Array:
+	var a := PackedFloat32Array()
+	a.resize(n)
+	for i in n:
+		a[i] = amp * sin(TAU * hz * i / rate)
+	return a
+
+
+func chart() -> Array:
+	## Two lines: normal + golden, then rap + freestyle.
+	return SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES.path_join("Test Artist - Sine Song"))).lines
+
+
+func test_pitch_detector() -> void:
+	for hz in [110.0, 220.0, 440.0, 880.0]:
+		var r := PitchDetector.detect(sine(hz, 16000.0, 1024), 16000.0)
+		check(absf(r.x - hz) < hz * 0.01, "sine %.0f Hz detected as %.2f" % [hz, r.x])
+		check(r.y > 0.8, "confidence for %.0f Hz is %.2f" % [hz, r.y])
+	var quiet := PitchDetector.detect(sine(220.0, 16000.0, 1024, 0.001), 16000.0)
+	check(quiet.x == 0.0, "near-silence gives no pitch")
+	var noise := PackedFloat32Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for i in 1024:
+		noise.append(rng.randf_range(-0.5, 0.5))
+	var nr := PitchDetector.detect(noise, 16000.0)
+	check(nr.x == 0.0 or nr.y < 0.6, "white noise is not a confident pitch (%.1f Hz, %.2f)" % [nr.x, nr.y])
+	check(absf(PitchDetector.hz_to_midi(440.0) - 69.0) < 1e-4, "A4 is MIDI 69")
+	check(absf(PitchDetector.hz_to_midi(261.6256) - 60.0) < 1e-3, "C4 is MIDI 60")
+
+
+func test_mic_input() -> void:
+	var mic := MicInput.new()  # not in the tree: no audio bus, just the DSP
+	var rate := AudioServer.get_mix_rate()
+	mic._decim = maxi(1, int(round(rate / MicInput.RATE)))
+	var frames := PackedVector2Array()
+	for i in int(rate * 0.3):
+		var v := 0.4 * sin(TAU * 330.0 * i / rate)
+		frames.append(Vector2(v, v))
+	var got := []
+	mic.pitch_detected.connect(func(m, _c): got.append(m))
+	# Feed in chunks like _process does.
+	for start in range(0, frames.size(), 512):
+		mic.feed_stereo(frames.slice(start, mini(start + 512, frames.size())))
+	check(got.size() >= 3, "detections every hop (%d)" % got.size())
+	var expected := PitchDetector.hz_to_midi(330.0)
+	check(not got.is_empty() and absf(got[-1] - expected) < 0.3, "330 Hz heard as MIDI %s" % str(got.back()))
+	check(mic.level > 0.2, "level meter moves (%.2f)" % mic.level)
+	mic.free()
+
+
+func _sing(s: Scorer, lines: Array, pitch_of: Callable, step := 10.0) -> void:
+	var t := 0.0
+	var end: float = lines[-1].end_ms + 100.0
+	while t <= end:
+		# The pitch for (t - step, t] is the one sung in its middle.
+		s.feed(t, pitch_of.call(t - step * 0.5))
+		t += step
+
+
+func _pitch_at(lines: Array, t: float) -> float:
+	for line in lines:
+		for n in line.notes:
+			if t >= n.t and t < n.t + n.d:
+				return float(n.pitch)
+	return NAN
+
+
+func test_scorer_perfect() -> void:
+	var lines := chart()
+	for diff in 3:
+		var s := Scorer.new()
+		s.setup(lines, diff)
+		_sing(s, lines, func(t): return _pitch_at(lines, t))
+		var sum := s.summary()
+		check(absi(sum.score - 10000) <= 2, "perfect singing on %d scores %d" % [diff, sum.score])
+		check(sum.notes == 3 and sum.notes_hit == 3, "3 scored notes, all hit (%d/%d)" % [sum.notes_hit, sum.notes])
+		check(sum.golden == 1 and sum.golden_hit == 1, "golden note hit")
+		check(sum.rating == "Superstar", "rating %s" % sum.rating)
+	# Partial: score() before the second line ends leaves its bonus out.
+	var s2 := Scorer.new()
+	s2.setup(lines, 1)
+	_sing(s2, lines, func(t): return _pitch_at(lines, t))
+	check(s2.score(950.0) < s2.score(), "line bonus only counts once the line ends")
+
+
+func test_scorer_silent_and_wrong() -> void:
+	var lines := chart()
+	var s := Scorer.new()
+	s.setup(lines, 1)
+	_sing(s, lines, func(_t): return NAN)
+	check(s.score() == 0, "silence scores 0 (got %d)" % s.score())
+	check(s.summary().rating == "Warming up", "silent rating")
+	var w := Scorer.new()
+	w.setup(lines, 0)
+	_sing(w, lines, func(t): return _pitch_at(lines, t) + 3.0)
+	# Rap notes only need a voice, so a wrong pitch still earns the rap share.
+	var rap_only := 9000.0 * 300.0 / (300.0 + 2.0 * 400.0 + 300.0)
+	check(absf(w.score() - rap_only - 500.0) < 3.0, "3 semitones off on easy only scores the rap note (%d)" % w.score())
+
+
+func test_scorer_octave_and_types() -> void:
+	var lines := chart()
+	var s := Scorer.new()
+	s.setup(lines, 2)
+	_sing(s, lines, func(t): return _pitch_at(lines, t) - 12.0)
+	check(absi(s.score() - 10000) <= 2, "an octave lower counts on hard (%d)" % s.score())
+	check(absf(Scorer.pitch_distance(70.0, 59.0) - 1.0) < 1e-6, "pitch class distance wraps")
+	check(absf(Scorer.display_pitch(45.0, 69.0) - 69.0) < 1e-6, "display moves to the target octave")
+	var h := Scorer.new()
+	h.setup(lines, 2)
+	_sing(h, lines, func(t): return _pitch_at(lines, t) + 0.8)
+	var e := Scorer.new()
+	e.setup(lines, 0)
+	_sing(e, lines, func(t): return _pitch_at(lines, t) + 0.8)
+	check(h.score() < e.score() and e.score() > 9990, "0.8 semitones: hit on easy, miss on hard")
+	var st := s.note_state(0, 1)
+	check(st.runs.size() == 1 and absf(st.runs[0][1] - st.runs[0][0] - 400.0) < 20.0, "one hit run per held note")
+
+
+func test_song_map() -> void:
+	var song := SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES.path_join("Test Artist - Sine Song")))
+	check(song.is_valid(), "fixture loads: " + song.error)
+	check(song.display_name() == "Test Artist - Sine Song", "display name")
+	check(song.lines.size() == 2 and song.lines[0].notes.size() == 2, "two lines")
+	check(song.file("instrumental").ends_with("instrumental.ogg"), "instrumental path")
+	check(song.file("vocals") == "", "missing vocals give an empty path")
+	check(song.line_at(0.0) == 0, "before the first line shows it")
+	check(song.line_at(950.0) == 1, "the pause shows the next line")
+	check(song.line_at(1800.0) == -1, "after the end there is no line")
+	check(song.line_at(300.0, 1) == 0, "the hint can go backwards")
+	check(SongMap.line_text(song.lines[0]) == "Hello", "line text '%s'" % SongMap.line_text(song.lines[0]))
+	check(not SongMap.from_dict({"format": "other"}).is_valid(), "wrong format refused")
+	check("newer" in SongMap.from_dict({"format": "karaoke-map", "version": 9}).error, "newer version refused")
+	check(not SongMap.from_dict({"format": "karaoke-map", "version": 1, "tracks": [{"lines": []}]}).is_valid(),
+			"empty chart refused")
+
+
+func test_parse_event() -> void:
+	var ev := Importer.parse_event('{"event": "step", "step": "pitch", "index": 4, "total": 9}\r')
+	check(ev.get("step") == "pitch", "step event parsed")
+	check(Importer.parse_event("Downloading model...").is_empty(), "plain text is not an event")
+	check(Importer.parse_event('{"no_event": 1}').is_empty(), "JSON without event is ignored")
+	check(Importer.parse_event("{broken").is_empty(), "broken JSON is ignored")
+	var cmd := Importer.command_for("https://youtu.be/x")
+	check(cmd[1].has("--json") and cmd[1].has("https://youtu.be/x"), "command has the source and --json")
+
+
+func test_scores() -> void:
+	var dir := "/tmp/nowhere/Scores Test %d" % Time.get_ticks_usec()
+	check(Scores.best(dir) == -1, "no best yet")
+	check(Scores.record(dir, 5000), "first score is a best")
+	check(not Scores.record(dir, 4000), "lower is not")
+	check(Scores.record(dir, 6000) and Scores.best(dir) == 6000, "higher replaces it")
+
+
+func test_library_scan() -> void:
+	var found := LibraryScreen.scan(ProjectSettings.globalize_path(FIXTURES))
+	check(found.size() == 1 and found[0].title == "Sine Song", "scan finds the fixture")
+	check(LibraryScreen.scan("/does/not/exist").is_empty(), "missing folder is empty")
+	check(LibraryScreen.note_name(60.0) == "C4" and LibraryScreen.note_name(69.4) == "A4", "note names")
+
+
+func test_app_smoke() -> void:
+	var root := get_tree().root
+	var settings = root.get_node_or_null("Settings")
+	check(settings != null, "Settings autoload is present")
+	if settings == null:
+		return
+	settings.songs_dir = ProjectSettings.globalize_path(FIXTURES)
+	var main: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.screen is LibraryScreen, "starts on the library")
+	check(main.screen.songs.size() == 1, "library lists the fixture")
+	main.screen._sing()
+	await get_tree().process_frame
+	check(main.screen is SingScreen, "Sing opens the sing screen")
+	var sing = main.screen
+	# The fixture is 2 s long, plus a 1 s lead-in.
+	var saw_line := false
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 8000 and main.screen == sing:
+		await get_tree().process_frame
+		if is_instance_valid(sing) and sing._started and not sing._ended and sing._music:
+			var pos: float = sing._music.get_playback_position()
+			if pos > 0.5 and pos < 1.5:
+				saw_line = saw_line or sing._line >= 0
+	check(saw_line, "a line is on screen while playing")
+	var reached: bool = main.screen != sing and main.screen.get_script().resource_path.ends_with("results_screen.gd")
+	check(reached, "the song ends on the results screen")
+	if reached:
+		check(main.screen.summary.score == 0, "no mic in tests: score 0")
+		main.screen.app.show_library(main.screen.song.dir)
+		await get_tree().process_frame
+		check(main.screen is LibraryScreen, "back to the library")
+	main.queue_free()
+	for i in 3:
+		await get_tree().process_frame

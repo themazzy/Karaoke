@@ -1,0 +1,148 @@
+class_name Importer
+extends Node
+## Runs the Python generator (`karaoke-gen import --json`) as a child process
+## and turns its JSON-lines output into signals. Reading happens on two threads
+## (stdout and stderr) so a chatty library can never fill a pipe and stall it.
+
+signal progress(index: int, total: int, step: String, message: String, cached: bool)
+signal message(level: String, text: String)
+signal finished(song_dir: String)
+signal failed(text: String, log_path: String)
+
+var running := false
+## Last progress shown, so a screen opened mid-import can catch up.
+var last_ratio := 0.0
+var last_status := ""
+var _pid := -1
+var _out_thread: Thread
+var _err_thread: Thread
+var _stderr_tail: PackedStringArray = []
+var _ended := false
+var _mutex := Mutex.new()
+
+
+static func command_for(source: String) -> Array:
+	## [program, args] for an import of `source` (URL or file path).
+	return [Settings.uv_command, [
+		"run", "--project", Settings.generator_dir, "karaoke-gen", "import", source,
+		"--out", Settings.songs_dir, "--json",
+	]]
+
+
+func start(source: String) -> Error:
+	if running:
+		return ERR_BUSY
+	source = source.strip_edges()
+	if source == "":
+		return ERR_INVALID_PARAMETER
+	if not DirAccess.dir_exists_absolute(Settings.generator_dir):
+		failed.emit("Generator folder not found: %s (set it in Settings)" % Settings.generator_dir, "")
+		return ERR_FILE_NOT_FOUND
+	DirAccess.make_dir_recursive_absolute(Settings.songs_dir)
+	var cmd := command_for(source)
+	# The child inherits these: JSON lines arrive as UTF-8 even on a Windows
+	# console code page (cp1250 would mangle Czech titles), and unbuffered.
+	OS.set_environment("PYTHONIOENCODING", "utf-8")
+	OS.set_environment("PYTHONUTF8", "1")
+	OS.set_environment("PYTHONUNBUFFERED", "1")
+	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
+	if info.is_empty():
+		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → uv command)" % cmd[0], "")
+		return ERR_CANT_CREATE
+	running = true
+	last_ratio = 0.0
+	last_status = "Starting…"
+	_ended = false
+	_stderr_tail = []
+	_pid = info.pid
+	_out_thread = Thread.new()
+	_err_thread = Thread.new()
+	_out_thread.start(_read_stdout.bind(info.stdio))
+	_err_thread.start(_read_stderr.bind(info.stderr))
+	return OK
+
+
+func cancel() -> void:
+	if running and _pid > 0 and OS.is_process_running(_pid):
+		OS.kill(_pid)
+
+
+func _exit_tree() -> void:
+	cancel()
+	_join()
+
+
+func _join() -> void:
+	for t in [_out_thread, _err_thread]:
+		if t and t.is_started():
+			t.wait_to_finish()
+
+
+static func parse_event(line: String) -> Dictionary:
+	## One generator stdout line -> event dictionary, or {} for non-JSON output.
+	line = line.strip_edges()
+	if not line.begins_with("{"):
+		return {}
+	var json := JSON.new()  # unlike JSON.parse_string, no error spam for odd lines
+	if json.parse(line) != OK:
+		return {}
+	var data = json.data
+	return data if typeof(data) == TYPE_DICTIONARY and data.has("event") else {}
+
+
+func _read_stdout(pipe: FileAccess) -> void:
+	while true:
+		var line := pipe.get_line()
+		if line != "":
+			var ev := parse_event(line)
+			if ev.is_empty():
+				call_deferred("_emit_message", "output", line)
+			else:
+				call_deferred("_handle", ev)
+		elif pipe.get_error() != OK or not OS.is_process_running(_pid):
+			break
+	call_deferred("_on_exit")
+
+
+func _read_stderr(pipe: FileAccess) -> void:
+	while true:
+		var line := pipe.get_line()
+		if line != "":
+			_mutex.lock()
+			_stderr_tail.append(line)
+			if _stderr_tail.size() > 40:
+				_stderr_tail = _stderr_tail.slice(-40)
+			_mutex.unlock()
+		elif pipe.get_error() != OK or not OS.is_process_running(_pid):
+			break
+
+
+func _emit_message(level: String, text: String) -> void:
+	message.emit(level, text)
+
+
+func _handle(ev: Dictionary) -> void:
+	match str(ev.event):
+		"step":
+			last_ratio = clampf(float(ev.get("index", 0)) / maxf(1.0, float(ev.get("total", 9))), 0.0, 1.0)
+			last_status = str(ev.get("message", ev.get("step", "")))
+			progress.emit(int(ev.get("index", -1)), int(ev.get("total", 9)), str(ev.get("step", "")),
+					str(ev.get("message", "")), bool(ev.get("cached", false)))
+		"info", "warning":
+			message.emit(str(ev.event), str(ev.get("message", "")))
+		"done":
+			_ended = true
+			finished.emit(str(ev.get("song_dir", "")))
+		"error":
+			_ended = true
+			failed.emit(str(ev.get("message", "import failed")), str(ev.get("log", "")))
+
+
+func _on_exit() -> void:
+	_join()
+	running = false
+	if not _ended:
+		_mutex.lock()
+		var tail := "\n".join(_stderr_tail.slice(-8))
+		_mutex.unlock()
+		failed.emit("The generator stopped without finishing." + ("\n" + tail if tail != "" else ""), "")

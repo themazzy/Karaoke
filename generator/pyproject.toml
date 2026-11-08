@@ -12,6 +12,8 @@ requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26",
   "pyphen>=0.15",
+  # Extra microphones for the game (bundles PortAudio on Windows and macOS).
+  "sounddevice>=0.5",
   "tinytag>=2.0",
 ]
 

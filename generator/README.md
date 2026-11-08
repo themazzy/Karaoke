@@ -85,6 +85,7 @@ error with a Python traceback. The last 30 logs are kept.
 karaoke-gen doctor                                     # setup check, paste when asking for help
 karaoke-gen lyrics "Kabát" "Pohoda" --duration 215    # print LRCLIB lyrics
 karaoke-gen export-ultrastar "Songs/Kabát - Pohoda"     # song.json -> song.txt
+karaoke-gen mic-stream --stream "Line In (Realtek(R) Audio)|mix" --port 5000  # started by the game for a 2nd mic input
 karaoke-gen convert-ultrastar path/to/song.txt          # UltraStar -> song.json
 ```
 

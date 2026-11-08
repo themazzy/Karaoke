@@ -18,11 +18,9 @@ var _usdb: CheckBox
 var _usdb_user: LineEdit
 var _usdb_pass: LineEdit
 var _guide_vol: HSlider
-var _mic: OptionButton
 var _singers: OptionButton
-var _latency: SpinBox
-## Per player: {name: LineEdit, channel: OptionButton, gate: HSlider,
-## meter: ProgressBar, state: Label, rows: [Control]}
+## Per player: {name: LineEdit, device, channel: OptionButton, gate: HSlider,
+## delay: SpinBox, meter: ProgressBar, state: Label, rows: [Control]}
 var _p: Array = []
 var _calibrate: Button
 var _cal_status: Label
@@ -64,33 +62,19 @@ func _init() -> void:
 	_guide_vol = _slider(general, "Their volume", 5, 100, 5, "%d %%")
 
 	var m := _grid(tabs, "Microphones")
-	_mic = OptionButton.new()
-	_mic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mic.fit_to_longest_item = false
-	_mic.item_selected.connect(func(_i): _apply_device())
-	_row(m, "Input device", _mic)
 	_singers = OptionButton.new()
-	_singers.add_item("1 singer (one mic, or both channels together)")
-	_singers.add_item("2 singers (one mic each: left and right channel)")
+	_singers.add_item("1 singer")
+	_singers.add_item("2 singers, a mic each")
 	_singers.item_selected.connect(func(_i): _apply_live())
 	_row(m, "Singers", _singers)
 	for i in Settings.MAX_PLAYERS:
 		_p.append(_player_rows(m, i))
-	var delay_row := HBoxContainer.new()
-	delay_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_latency = SpinBox.new()
-	_latency.min_value = 0
-	_latency.max_value = 1000
-	_latency.step = 5
-	_latency.suffix = "ms"
-	_latency.tooltip_text = "Raise it if hits register late, lower it if they register early. Calibrate measures it."
-	delay_row.add_child(_latency)
 	_calibrate = Button.new()
 	_calibrate.text = "Calibrate…"
-	_calibrate.tooltip_text = "Measures the room's quiet level, the mic delay and checks each mic (about 20 s)."
+	_calibrate.tooltip_text = "Measures the room's quiet level and the mic delay, and checks each mic (about 20 s)."
 	_calibrate.pressed.connect(_start_calibration)
-	delay_row.add_child(_calibrate)
-	_row(m, "Mic delay", delay_row)
+	_row(m, "Calibration", _calibrate)
+	_calibrate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_cal_status = Label.new()
 	_cal_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_cal_status.custom_minimum_size.x = 900
@@ -127,21 +111,23 @@ func open() -> void:
 	_usdb_pass.text = Settings.usdb_password
 	_guide.button_pressed = Settings.guide_vocal
 	_guide_vol.value = maxi(5, Settings.guide_volume)
-	_mic.clear()
-	_mic.add_item("System default")
-	for d in MicInput.input_devices():
-		if d != "Default":
-			_mic.add_item(d)
-	_mic.select(0)
-	for i in _mic.item_count:
-		if _mic.get_item_text(i) == Settings.mic_device:
-			_mic.select(i)
-	_latency.value = Settings.mic_latency_ms
+	var devices := MicInput.input_devices()
 	_singers.select(Settings.player_count - 1)
 	for i in _p.size():
+		var dev: OptionButton = _p[i].device
+		dev.clear()
+		dev.add_item("System default")
+		for d in devices:
+			if d != "Default":
+				dev.add_item(d)
+		dev.select(0)
+		for k in dev.item_count:
+			if dev.get_item_text(k) == str(Settings.player_devices[i]):
+				dev.select(k)
 		_p[i].name.text = Settings.player_names[i]
 		_p[i].channel.select(Settings.player_channels[i])
 		_p[i].gate.value = Settings.player_gates[i]
+		_p[i].delay.value = Settings.player_delays[i]
 	_cal_status.text = ""
 	_show_player_rows()
 	_bleed.button_pressed = Settings.remove_bleed
@@ -159,41 +145,67 @@ func _process(_delta: float) -> void:
 		var db := linear_to_db(maxf(v.level, 1e-5))
 		_p[i].meter.value = lerpf(_p[i].meter.value, clampf(db, -70.0, -10.0), 0.3)
 		var state := "voice" if not is_nan(v.midi) else ("quiet" if db < _p[i].gate.value else "no clear note")
-		_p[i].state.text = "%d dB · %s" % [int(round(db)), state]
+		if v.external and v.packets == 0:
+			_p[i].state.text = mic.helper_status if mic.helper_status != "" else "starting…"
+		else:
+			_p[i].state.text = "%d dB · %s" % [int(round(db)), state]
 
 
 func _player_rows(grid: GridContainer, i: int) -> Dictionary:
+	## Rows of one player: name, device and channel; level; noise gate; delay.
 	var p := {"rows": []}
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.name = LineEdit.new()
-	p.name.custom_minimum_size.x = 260
+	p.name.custom_minimum_size.x = 220
 	p.name.placeholder_text = "Player %d" % (i + 1)
 	row.add_child(p.name)
+	p.device = OptionButton.new()
+	p.device.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.device.fit_to_longest_item = false
+	p.device.clip_text = true
+	p.device.tooltip_text = "The input this player's mic is plugged into. Two mics can share one stereo input (left and right channel) or use two inputs."
+	p.device.item_selected.connect(func(_i): _apply_live())
+	row.add_child(p.device)
 	p.channel = OptionButton.new()
 	for c in MicVoice.CHANNEL_NAMES:
 		p.channel.add_item(c)
-	p.channel.tooltip_text = "Wireless sets with one receiver usually send mic 1 on the left and mic 2 on the right."
+	p.channel.tooltip_text = "A plain mic: Both channels. Two mics on one stereo input or receiver: usually mic 1 left and mic 2 right."
 	p.channel.item_selected.connect(func(_i): _apply_live())
 	row.add_child(p.channel)
+	p.rows.append(_row(grid, "Player %d" % (i + 1), row))
+	p.rows.append(row)
+	var lvl := HBoxContainer.new()
+	lvl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.meter = ProgressBar.new()
 	p.meter.show_percentage = false
 	p.meter.min_value = -70
 	p.meter.max_value = -10
+	p.meter.value = -70
 	p.meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	p.meter.custom_minimum_size = Vector2(160, 22)
-	row.add_child(p.meter)
+	lvl.add_child(p.meter)
 	p.state = Label.new()
-	p.state.custom_minimum_size.x = 280
-	row.add_child(p.state)
-	p.rows.append(_row(grid, "Player %d" % (i + 1), row))
-	p.rows.append(row)
+	p.state.custom_minimum_size.x = 420
+	p.state.clip_text = true
+	lvl.add_child(p.state)
+	p.rows.append(_row(grid, "  Level", lvl))
+	p.rows.append(lvl)
 	p.gate = _slider(grid, "  Noise gate", -70, -10, 1, "%d dB")
 	p.gate.tooltip_text = "Sound quieter than this counts as silence. Set it just above the level you see when you are quiet, or use Calibrate."
 	p.gate.value_changed.connect(func(_v): _apply_live())
 	p.rows.append(p.gate.get_parent())
 	p.rows.append(_last_label)
+	p.delay = SpinBox.new()
+	p.delay.min_value = 0
+	p.delay.max_value = 1000
+	p.delay.step = 5
+	p.delay.suffix = "ms"
+	p.delay.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	p.delay.tooltip_text = "Raise it if hits register late, lower it if they register early. Calibrate measures it."
+	p.rows.append(_row(grid, "  Mic delay", p.delay))
+	p.rows.append(p.delay)
 	return p
 
 
@@ -206,6 +218,11 @@ func _show_player_rows() -> void:
 		_p[i].name.visible = n > 1
 
 
+func _device_of(i: int) -> String:
+	var dev: OptionButton = _p[i].device
+	return "" if dev.selected <= 0 else dev.get_item_text(dev.selected)
+
+
 func _apply_live() -> void:
 	## Lets the meters (and calibration) use the settings being edited.
 	_show_player_rows()
@@ -214,15 +231,12 @@ func _apply_live() -> void:
 	var n := _singers.selected + 1
 	var channels := []
 	var gates := []
+	var devices := []
 	for i in n:
 		channels.append(MicVoice.Channel.MIX if n == 1 else _p[i].channel.selected)
 		gates.append(int(_p[i].gate.value))
-	mic.configure(channels, gates)
-
-
-func _apply_device() -> void:
-	var name := "" if _mic.selected <= 0 else _mic.get_item_text(_mic.selected)
-	AudioServer.input_device = name if name != "" else "Default"
+		devices.append(_device_of(i))
+	mic.configure(channels, gates, devices)
 
 
 func _revert_live() -> void:
@@ -259,9 +273,15 @@ func _on_calibrated(r: Dictionary) -> void:
 	var lines := []
 	for i in r.gates_db.size():
 		_p[i].gate.value = r.gates_db[i]
+	var delays := []
+	for i in r.delays_ms.size():
+		if r.delays_ms[i] >= 0:
+			_p[i].delay.value = r.delays_ms[i]
+			delays.append("%d ms" % r.delays_ms[i])
+		else:
+			delays.append("not heard")
 	if r.delay_ms >= 0:
-		_latency.value = r.delay_ms
-		lines.append("Mic delay measured: %d ms." % r.delay_ms)
+		lines.append("Mic delay measured: %s." % ", ".join(delays))
 	var gates := ", ".join(r.gates_db.map(func(g): return "%d dB" % g))
 	lines.append("Noise gate set to %s (room noise %s)." % [gates,
 			", ".join(r.noise_db.map(func(g): return "%d dB" % g))])
@@ -283,10 +303,10 @@ func _save() -> void:
 	Settings.usdb_password = _usdb_pass.text
 	Settings.guide_vocal = _guide.button_pressed
 	Settings.guide_volume = int(_guide_vol.value)
-	Settings.mic_device = "" if _mic.selected <= 0 else _mic.get_item_text(_mic.selected)
-	Settings.mic_latency_ms = int(_latency.value)
 	Settings.player_count = _singers.selected + 1
 	for i in _p.size():
+		Settings.player_devices[i] = _device_of(i)
+		Settings.player_delays[i] = int(_p[i].delay.value)
 		Settings.player_names[i] = _p[i].name.text.strip_edges()
 		Settings.player_channels[i] = _p[i].channel.selected
 		Settings.player_gates[i] = int(_p[i].gate.value)
@@ -307,8 +327,14 @@ func _grid(tabs: TabContainer, tab_name: String) -> GridContainer:
 	for side in ["left", "right", "top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, 16)
 	tabs.add_child(margin)
+	# Scrolls when the screen is too short for every row (two singers).
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 720
+	margin.add_child(scroll)
 	var box := VBoxContainer.new()
-	margin.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	box.add_child(grid)

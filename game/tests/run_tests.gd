@@ -22,7 +22,7 @@ func _run() -> void:
 			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
 			test_library_scan, test_two_mics, test_delay_measure, test_calibration_helpers,
-			test_part_choices, test_player_settings]:
+			test_part_choices, test_player_settings, test_external_mic]:
 		_current = t.get_method()
 		t.call()
 	_current = "test_importer_cancel"
@@ -572,7 +572,13 @@ func test_player_settings() -> void:
 	settings.player_names[1] = "Ben"
 	settings.player_channels[1] = MicVoice.Channel.MIX
 	settings.player_gates[1] = -52
+	var old_dev: Array = settings.player_devices.duplicate()
+	var old_delay: Array = settings.player_delays.duplicate()
+	settings.player_devices[1] = "Line In (Realtek)"
+	settings.player_delays[1] = 145
 	settings.save_settings()
+	settings.player_devices[1] = ""
+	settings.player_delays[1] = 0
 	settings.player_count = 1
 	settings.player_names[1] = ""
 	settings.player_gates[1] = 0
@@ -580,6 +586,11 @@ func test_player_settings() -> void:
 	check(settings.player_count == 2 and settings.player_name(1) == "Ben", "players are saved")
 	check(settings.player_gates[1] == -52 and settings.player_channel(1) == MicVoice.Channel.MIX,
 			"gate and channel per player are saved")
+	check(settings.player_devices[1] == "Line In (Realtek)" and settings.player_delay(1) == 145,
+			"device and mic delay per player are saved")
+	check(settings.max_delay() >= 145, "the longest delay counts for the end of the song")
+	settings.player_devices = old_dev
+	settings.player_delays = old_delay
 	settings.player_count = 1
 	check(settings.player_channel(0) == MicVoice.Channel.MIX, "a single singer hears both channels")
 	settings.player_count = old[0]
@@ -653,3 +664,43 @@ func test_lyric_wipe() -> void:
 	l._layout()
 	check(l._total <= l.size.x, "a long line shrinks to fit (%.0f px)" % l._total)
 	l.queue_free()
+
+
+func test_external_mic() -> void:
+	# Player 2 on another input: its samples arrive from the helper over UDP.
+	var mic := MicInput.new()
+	var rate := AudioServer.get_mix_rate()
+	mic._decim = maxi(1, int(round(rate / MicInput.RATE)))
+	mic.configure([MicVoice.Channel.MIX, MicVoice.Channel.LEFT], [-40, -40],
+			["Microphone (Realtek(R) Audio)", "Line In (Realtek(R) Audio)"])
+	check(not mic.voices[0].external and mic.voices[1].external, "player 2 is on another device")
+	check(mic.external_specs() == PackedStringArray(["Line In (Realtek(R) Audio)|left"]),
+			"the helper records player 2's device and channel")
+	var cmd: Array = mic.helper_command(5555)
+	check("mic-stream" in cmd[1] and "Line In (Realtek(R) Audio)|left" in cmd[1] and "5555" in cmd[1],
+			"helper command line")
+	var port := mic.listen_port()
+	check(port > 0, "listening on a local UDP port (%d)" % port)
+	var out := PacketPeerUDP.new()
+	out.set_dest_address("127.0.0.1", port)
+	var ar := mic.analysis_rate()
+	var chunk := int(round(ar / 100.0))
+	var seq := 0
+	var n := int(ar * 0.4)
+	for start in range(0, n, chunk):
+		var xs := PackedFloat32Array()
+		for i in range(start, start + chunk):
+			xs.append(0.4 * sin(TAU * 440.0 * i / ar))
+		var pkt := PackedByteArray([75, 77, 0, 0, 0, 0, 0, 0])
+		pkt.encode_u32(4, seq)
+		seq += 1
+		pkt.append_array(xs.to_byte_array())
+		out.put_packet(pkt)
+	OS.delay_msec(50)
+	mic.poll_udp()
+	var v := mic.voice(1)
+	check(v.packets > 0, "helper packets arrive (%d)" % v.packets)
+	check(not is_nan(v.midi) and absf(v.midi - PitchDetector.hz_to_midi(440.0)) < 0.3,
+			"player 2 sings A4 through the helper (%s)" % str(v.midi))
+	check(is_nan(mic.voice(0).midi), "player 1 stays silent")
+	mic.free()

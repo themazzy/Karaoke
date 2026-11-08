@@ -11,10 +11,12 @@ var songs_dir := ""
 ## Command that runs uv; a full path if uv is not on PATH.
 var uv_command := "uv"
 var difficulty := 1
-## Input device name from AudioServer.get_input_device_list(); "" = system default.
-var mic_device := ""
-## How late the microphone signal arrives, in ms. Shifts scoring earlier.
-var mic_latency_ms := 60
+## Player 1's input device (see player_devices); kept for older code.
+var mic_device: String:
+	get: return str(player_devices[0])
+## Player 1's mic delay (see player_delays).
+var mic_latency_ms: int:
+	get: return int(player_delays[0])
 ## Play the separated original vocal along with the backing track.
 var guide_vocal := false
 ## Its volume when on, 0..100 %.
@@ -28,6 +30,13 @@ var player_names: Array = ["Player 1", "Player 2"]
 var player_channels: Array = [MicVoice.Channel.LEFT, MicVoice.Channel.RIGHT]
 ## Noise gate per player: quieter than this (dBFS RMS) is silence.
 var player_gates: Array = [-40, -40]
+## Input device per player, a name from AudioServer.get_input_device_list();
+## "" = system default. A player on another device than player 1 is recorded
+## by the mic-stream helper.
+var player_devices: Array = ["", ""]
+## How late each mic's signal arrives, in ms (speakers, TV and mic included).
+## Shifts that player's scoring earlier.
+var player_delays: Array = [60, 60]
 ## Subtract what the speakers play from the mic before detecting pitch.
 var remove_bleed := true
 ## Hear yourself through the speakers while singing, with reverb (0..100 %).
@@ -62,8 +71,8 @@ func load_settings() -> void:
 	songs_dir = cfg.get_value("paths", "songs_dir", repo.path_join("Songs"))
 	uv_command = cfg.get_value("paths", "uv_command", "uv")
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)
-	mic_device = cfg.get_value("audio", "mic_device", "")
-	mic_latency_ms = clampi(cfg.get_value("audio", "mic_latency_ms", 60), 0, 1000)
+	var old_device: String = cfg.get_value("audio", "mic_device", "")
+	var old_delay := clampi(cfg.get_value("audio", "mic_latency_ms", 60), 0, 1000)
 	guide_vocal = cfg.get_value("audio", "guide_vocal", false)
 	guide_volume = clampi(cfg.get_value("audio", "guide_volume", 40), 0, 100)
 	var old_gate := clampi(cfg.get_value("mic", "gate_db", -40), -70, -10)
@@ -73,6 +82,8 @@ func load_settings() -> void:
 		player_channels[i] = clampi(cfg.get_value("players", "channel_%d" % (i + 1),
 				MicVoice.Channel.LEFT + i), 0, 2)
 		player_gates[i] = clampi(cfg.get_value("players", "gate_%d" % (i + 1), old_gate), -70, -10)
+		player_devices[i] = str(cfg.get_value("players", "device_%d" % (i + 1), old_device))
+		player_delays[i] = clampi(cfg.get_value("players", "delay_%d" % (i + 1), old_delay), 0, 1000)
 	remove_bleed = cfg.get_value("mic", "remove_bleed", true)
 	monitor = cfg.get_value("mic", "monitor", false)
 	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 100)
@@ -88,8 +99,6 @@ func save_settings() -> void:
 	cfg.set_value("paths", "songs_dir", songs_dir)
 	cfg.set_value("paths", "uv_command", uv_command)
 	cfg.set_value("game", "difficulty", difficulty)
-	cfg.set_value("audio", "mic_device", mic_device)
-	cfg.set_value("audio", "mic_latency_ms", mic_latency_ms)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
 	cfg.set_value("audio", "guide_volume", guide_volume)
 	cfg.set_value("players", "count", player_count)
@@ -97,6 +106,8 @@ func save_settings() -> void:
 		cfg.set_value("players", "name_%d" % (i + 1), player_names[i])
 		cfg.set_value("players", "channel_%d" % (i + 1), player_channels[i])
 		cfg.set_value("players", "gate_%d" % (i + 1), player_gates[i])
+		cfg.set_value("players", "device_%d" % (i + 1), player_devices[i])
+		cfg.set_value("players", "delay_%d" % (i + 1), player_delays[i])
 	cfg.set_value("mic", "remove_bleed", remove_bleed)
 	cfg.set_value("mic", "monitor", monitor)
 	cfg.set_value("mic", "monitor_volume", monitor_volume)
@@ -110,6 +121,17 @@ func save_settings() -> void:
 func player_channel(i: int) -> int:
 	## The channel player i listens to: both for a single singer.
 	return MicVoice.Channel.MIX if player_count == 1 else int(player_channels[i])
+
+
+func player_delay(i: int) -> int:
+	return int(player_delays[i])
+
+
+func max_delay() -> int:
+	var d := 0
+	for i in player_count:
+		d = maxi(d, int(player_delays[i]))
+	return d
 
 
 func player_name(i: int) -> String:

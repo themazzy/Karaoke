@@ -176,7 +176,19 @@ def build_parser() -> argparse.ArgumentParser:
     conv.add_argument("txt")
     conv.add_argument("--out")
     conv.set_defaults(func=_cmd_convert)
+
+    mic = sub.add_parser("mic-stream", help="stream extra microphones to the game (UDP)")
+    mic.add_argument("--stream", action="append", required=True, metavar="DEVICE|CHANNEL",
+                     help='input device name and channel (mix, left or right), repeatable')
+    mic.add_argument("--port", type=int, required=True, help="game's UDP port on 127.0.0.1")
+    mic.add_argument("--rate", type=float, default=16000.0, help="sample rate to send")
+    mic.set_defaults(func=_cmd_mic_stream)
     return ap
+
+
+def _cmd_mic_stream(args, argv) -> int:
+    from . import mic_stream
+    return mic_stream.run(args.stream, args.port, args.rate)
 
 
 def main(argv: list[str] | None = None) -> int:

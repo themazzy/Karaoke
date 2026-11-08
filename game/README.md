@@ -36,12 +36,15 @@ folders, the uv command, the microphone and its delay in **Settings**.
 
 ## Microphones (Settings → Microphones)
 
-- **Input device**: the sound input the mics are plugged into. Godot records from
-  one device at a time, so two singers share it: **2 singers** puts player 1 on
-  the left channel and player 2 on the right. Two wired mics need a stereo
-  Y-splitter (one stereo plug, two mic sockets) or a receiver/interface with a
-  stereo output; two separate USB mics will not work together.
-- Each player has a name, a channel, a noise gate and a live meter. The library's
+- Each player picks the **input** their mic is plugged into and a **channel**:
+  "Both channels" for a plain mic, left/right when two mics share one stereo
+  input (a wireless receiver, a Y-splitter). Two mics on two inputs (front and
+  rear jack, a USB adapter) work too: Godot records player 1's input itself and
+  starts `karaoke-gen mic-stream` (in the generator) for the other one, which
+  sends its sound to the game over 127.0.0.1. On Realtek boards, the rear and
+  front jacks show up as separate inputs only with "separate all input jacks"
+  (Realtek Audio Console → device advanced settings).
+- Each player has a name, a noise gate, a mic delay and a live meter. The library's
   bottom bar switches between 1 and 2 singers; in a duet, choose who sings which
   part (or both the same part).
 - **Calibrate…** (about 20 s): stay quiet (sets each noise gate a few dB above the

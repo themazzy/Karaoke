@@ -22,6 +22,13 @@ var bleed := 0.0
 var gate_rms := 0.01
 ## Subtract the game's music from the mic before detecting.
 var remove_bleed := true
+## Input device name ("" = system default).
+var device := ""
+## True when this mic is on another device than Godot's input: its samples
+## come from the mic-stream helper over UDP instead of the capture.
+var external := false
+## Helper packets received, for the settings screen.
+var packets := 0
 
 var _buf := PackedFloat32Array()
 var _since := 0
@@ -53,12 +60,27 @@ func feed(frames: PackedVector2Array, hub: MicInput) -> bool:
 		_acc += sample(f)
 		_acc_n += 1
 		if _acc_n == decim:
-			var x := _acc / decim
-			_buf.append(x)
+			_push(_acc / decim, hub)
 			_acc = 0.0
 			_acc_n = 0
-			_since += 1
-			_envelope(x, hub)
+	return _detect(hub)
+
+
+func feed_samples(xs: PackedFloat32Array, hub: MicInput) -> bool:
+	## Samples already at the analysis rate (from the mic-stream helper).
+	packets += 1
+	for x in xs:
+		_push(x, hub)
+	return _detect(hub)
+
+
+func _push(x: float, hub: MicInput) -> void:
+	_buf.append(x)
+	_since += 1
+	_envelope(x, hub)
+
+
+func _detect(hub: MicInput) -> bool:
 	if _buf.size() > MicInput.WINDOW * 2:
 		_buf = _buf.slice(_buf.size() - MicInput.WINDOW)
 	if _since < MicInput.HOP or _buf.size() < MicInput.WINDOW:
@@ -69,8 +91,7 @@ func feed(frames: PackedVector2Array, hub: MicInput) -> bool:
 	bleed = 0.0
 	if remove_bleed:
 		win = _subtract_bleed(win, hub)
-	var r := PitchDetector.detect(win, AudioServer.get_mix_rate() / decim,
-			0.15, 70.0, 1100.0, gate_rms)
+	var r := PitchDetector.detect(win, hub.analysis_rate(), 0.15, 70.0, 1100.0, gate_rms)
 	confidence = r.y
 	midi = PitchDetector.hz_to_midi(r.x) if r.x > 0.0 and r.y >= MicInput.MIN_CONFIDENCE \
 			and bleed < MicInput.BLEED_SILENCE else NAN

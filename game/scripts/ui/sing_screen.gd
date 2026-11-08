@@ -263,24 +263,26 @@ func _process(delta: float) -> void:
 		# The scoring clock trails the music by the mic delay; keep it running
 		# past the end of the audio so a final note sung to the end still counts.
 		if _tail_ms < 0.0:
-			_tail_ms = Settings.mic_latency_ms + mic.window_ms * 0.5 + 50.0
+			_tail_ms = Settings.max_delay() + mic.window_ms * 0.5 + 50.0
 		_tail_ms -= delta * 1000.0
 		_last_audio_ms += delta * 1000.0
 		if _tail_ms <= 0.0:
 			_finish()
 			return
 	var chart_t := audio_ms() - song.offset_ms
-	var score_t: float = chart_t - Settings.mic_latency_ms - mic.window_ms * 0.5
+	var score_t: float = chart_t - Settings.player_delay(0) - mic.window_ms * 0.5
 	for p in players:
 		var sung: float = mic.voice(p.voice).midi
-		p.scorer.feed(score_t, sung)
+		# Each mic has its own delay (another device, another path).
+		var t: float = chart_t - Settings.player_delay(p.voice) - mic.window_ms * 0.5
+		p.scorer.feed(t, sung)
 		var lane: Dictionary = p.lane
 		if lane.line >= 0 and not is_nan(sung):
-			var target := _target_pitch(lane.lines[lane.line], score_t)
-			p.trail.append(Vector2(score_t, Scorer.display_pitch(sung, target)))
-			while p.trail.size() > 0 and p.trail[0].x < score_t - TRAIL_KEEP_MS:
+			var target := _target_pitch(lane.lines[lane.line], t)
+			p.trail.append(Vector2(t, Scorer.display_pitch(sung, target)))
+			while p.trail.size() > 0 and p.trail[0].x < t - TRAIL_KEEP_MS:
 				p.trail.pop_front()
-		var pts := str(p.scorer.score(score_t))
+		var pts := str(p.scorer.score(t))
 		p.label.text = pts if players.size() == 1 else "%s  %s" % [p.name, pts]
 	var done := true
 	for lane in lanes:

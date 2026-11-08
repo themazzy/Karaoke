@@ -8,14 +8,18 @@ extends Node
 ## The game's own music is routed through the "Music" bus, whose capture is the
 ## reference for bleed removal: what the speakers play is found in the mic signal
 ## (delay and gain estimated live) and subtracted before the pitch is detected.
-## Each player is a MicVoice reading one channel of the same input device:
-## Godot records from one device at a time, so two mics share one receiver.
+## Each player is a MicVoice reading one channel of an input device. Godot
+## records from one device at a time (player 1's); a player on another device
+## is recorded by the `karaoke-gen mic-stream` helper, which sends the samples
+## over UDP to 127.0.0.1, and goes through the same processing.
 
 signal pitch_detected(midi: float, confidence: float)
 ## A new pitch value for one player (index into `voices`).
 signal voice_pitch(player: int, midi: float, confidence: float)
 ## Result of measure_delay_end(): speaker-to-mic delay per player in ms, -1 if not heard.
 signal delay_measured(lags_ms: Array)
+## The helper for other input devices reported something (opened, error).
+signal helper_message(text: String, is_error: bool)
 
 const BUS := "Mic"
 const MUSIC_BUS := "Music"
@@ -85,6 +89,15 @@ var _q_ref := PackedVector2Array()
 var _quit := false
 # Delay calibration requests for the worker: 1 = start recording, 2 = finish.
 var _cal_request := 0
+# Other input devices: UDP from the helper process.
+var _udp: PacketPeerUDP
+var _q_ext: Array = []  # [voice index, PackedFloat32Array]
+var _helper_pid := -1
+var _helper_pipe: FileAccess
+var _helper_thread: Thread
+var _helper_spec := ""
+## Last thing the helper said, for the settings screen.
+var helper_status := ""
 
 
 func _ready() -> void:
@@ -139,21 +152,47 @@ static func _bus(bus_name: String) -> int:
 	return idx
 
 
-func configure(channels: Array, gates_db: Array) -> void:
-	## One voice per entry: its input channel (MicVoice.Channel) and noise gate.
+func configure(channels: Array, gates_db: Array, devices: Array = []) -> void:
+	## One voice per entry: its input channel (MicVoice.Channel), noise gate and
+	## device ("" = system default). Player 1's device is Godot's input; a
+	## player on any other device is recorded by the helper.
 	_qlock.lock()
 	var keep_bleed := remove_bleed
+	var main_dev := _dev_name(devices[0] if not devices.is_empty() else "")
 	var out: Array[MicVoice] = []
 	for i in channels.size():
+		var dev := _dev_name(devices[i] if i < devices.size() else devices[0] if not devices.is_empty() else "")
 		var v: MicVoice = voices[i] if i < voices.size() else MicVoice.new()
-		if v.channel != int(channels[i]):
+		if v.channel != int(channels[i]) or v.device != dev:
 			v = MicVoice.new()  # fresh buffers: the old ones hold another signal
 			v.channel = int(channels[i])
+			v.device = dev
+		v.external = dev != main_dev
 		v.gate_rms = db_to_linear(float(gates_db[i] if i < gates_db.size() else -40))
 		v.remove_bleed = keep_bleed
 		out.append(v)
 	voices = out
+	_q_ext.clear()
 	_qlock.unlock()
+	if is_inside_tree():
+		var want := AudioServer.get_input_device_list()
+		AudioServer.input_device = main_dev if main_dev in want else "Default"
+		_update_helper()
+
+
+static func _dev_name(d) -> String:
+	var s := str(d)
+	return "" if s == "Default" else s
+
+
+func external_specs() -> PackedStringArray:
+	## "device|channel" per voice the helper records (stream i = voices[i]).
+	var out := PackedStringArray()
+	for v in voices:
+		if v.external:
+			out.append("%s|%s" % [v.device if v.device != "" else "Default",
+					["mix", "left", "right"][v.channel]])
+	return out
 
 
 func apply_settings() -> void:
@@ -163,10 +202,12 @@ func apply_settings() -> void:
 		return
 	var channels := []
 	var gates := []
+	var devices := []
 	for i in s.player_count:
 		channels.append(s.player_channel(i))
 		gates.append(s.player_gates[i])
-	configure(channels, gates)
+		devices.append(s.player_devices[i])
+	configure(channels, gates, devices)
 	remove_bleed = s.remove_bleed
 	_monitor_db = linear_to_db(maxf(s.monitor_volume / 100.0, 0.0001)) if s.monitor else -80.0
 	if _reverb:
@@ -187,6 +228,7 @@ func set_monitoring(on: bool) -> void:
 
 
 func _exit_tree() -> void:
+	_stop_helper()
 	set_monitoring(false)
 	if _player:
 		_player.stop()
@@ -205,7 +247,8 @@ func _process(_delta: float) -> void:
 		ref = _ref_capture.get_buffer(_ref_capture.get_frames_available())
 	var frames := _capture.get_frames_available()
 	var m := _capture.get_buffer(frames) if frames > 0 else PackedVector2Array()
-	if ref.is_empty() and m.is_empty() and _cal_request == 0:
+	poll_udp()
+	if ref.is_empty() and m.is_empty() and _cal_request == 0 and _q_ext.is_empty():
 		return
 	_qlock.lock()
 	_q_ref.append_array(ref)
@@ -222,13 +265,17 @@ func _worker() -> void:
 		_qlock.lock()
 		var ref := _q_ref
 		var m := _q_mic
+		var ext := _q_ext
 		_q_ref = PackedVector2Array()
 		_q_mic = PackedVector2Array()
+		_q_ext = []
 		_handle_calibration()
 		if not ref.is_empty():
 			feed_reference(ref)
 		if not m.is_empty():
 			feed_stereo(m)
+		for e in ext:
+			feed_external(e[0], e[1])
 		_qlock.unlock()
 
 
@@ -305,18 +352,152 @@ func feed_reference(frames: PackedVector2Array) -> void:
 
 
 func feed_stereo(frames: PackedVector2Array) -> void:
-	## Every player's voice gets the same frames and picks its own channel.
+	## Every player on Godot's input gets the same frames and picks its channel.
 	for i in voices.size():
 		var v := voices[i]
-		if v.feed(frames, self):
-			if _threaded:
-				voice_pitch.emit.call_deferred(i, v.midi, v.confidence)
-				if i == 0:
-					pitch_detected.emit.call_deferred(v.midi, v.confidence)
-			else:
-				voice_pitch.emit(i, v.midi, v.confidence)
-				if i == 0:
-					pitch_detected.emit(v.midi, v.confidence)
+		if not v.external and v.feed(frames, self):
+			_emit_pitch(i, v)
+
+
+func feed_external(i: int, samples: PackedFloat32Array) -> void:
+	## Samples of player i from the helper, at analysis_rate().
+	if i < voices.size() and voices[i].external and voices[i].feed_samples(samples, self):
+		_emit_pitch(i, voices[i])
+
+
+func _emit_pitch(i: int, v: MicVoice) -> void:
+	if _threaded:
+		voice_pitch.emit.call_deferred(i, v.midi, v.confidence)
+		if i == 0:
+			pitch_detected.emit.call_deferred(v.midi, v.confidence)
+	else:
+		voice_pitch.emit(i, v.midi, v.confidence)
+		if i == 0:
+			pitch_detected.emit(v.midi, v.confidence)
+
+
+func analysis_rate() -> float:
+	## Rate of the decimated mic and speaker signals (16 kHz at 48 kHz output).
+	return AudioServer.get_mix_rate() / _decim
+
+
+# --- Other input devices (mic-stream helper) ----------------------------------
+
+func listen_port() -> int:
+	## The UDP port the helper sends to, bound on first use.
+	if _udp == null:
+		_udp = PacketPeerUDP.new()
+		if _udp.bind(0, "127.0.0.1") != OK:
+			_udp = null
+			return -1
+	return _udp.get_local_port()
+
+
+func poll_udp() -> void:
+	## Moves helper packets to the worker queue: b"KM", stream, 0, seq u32, f32[].
+	if _udp == null:
+		return
+	var got := []
+	while _udp.get_available_packet_count() > 0:
+		var pkt := _udp.get_packet()
+		if pkt.size() < 12 or pkt[0] != 75 or pkt[1] != 77:
+			continue
+		got.append([_stream_voice(pkt[2]), pkt.slice(8).to_float32_array()])
+	if got.is_empty():
+		return
+	_qlock.lock()
+	_q_ext.append_array(got)
+	_qlock.unlock()
+	if not _threaded:
+		_qlock.lock()
+		var ext := _q_ext
+		_q_ext = []
+		_qlock.unlock()
+		for e in ext:
+			feed_external(e[0], e[1])
+
+
+func _stream_voice(stream: int) -> int:
+	## Helper stream n is the n-th external voice.
+	var k := 0
+	for i in voices.size():
+		if voices[i].external:
+			if k == stream:
+				return i
+			k += 1
+	return -1
+
+
+func helper_command(port: int) -> Array:
+	var s = (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Settings")
+	var uv: String = s.uv_command if s else "uv"
+	var gen: String = s.generator_dir if s else ""
+	var args := ["run", "--project", gen, "karaoke-gen", "mic-stream",
+			"--port", str(port), "--rate", str(analysis_rate())]
+	for spec in external_specs():
+		args.append_array(["--stream", spec])
+	return [uv, args]
+
+
+func _update_helper() -> void:
+	var spec := ",".join(external_specs())
+	if spec == _helper_spec and (spec == "" or (_helper_pid > 0 and OS.is_process_running(_helper_pid))):
+		return
+	_stop_helper()
+	_helper_spec = spec
+	if spec == "":
+		helper_status = ""
+		return
+	var port := listen_port()
+	if port < 0:
+		_helper_said("Could not open a local port for the second microphone.", true)
+		return
+	var cmd := helper_command(port)
+	OS.set_environment("PYTHONUNBUFFERED", "1")
+	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
+	if info.is_empty():
+		_helper_said("Could not start '%s' for the second microphone (Settings → uv command)." % cmd[0], true)
+		return
+	_helper_pid = info.pid
+	_helper_pipe = info.stdio
+	helper_status = "Starting the second microphone…"
+	_helper_thread = Thread.new()
+	_helper_thread.start(_read_helper.bind(info.stdio))
+
+
+func _read_helper(pipe: FileAccess) -> void:
+	while pipe.is_open() and pipe.get_error() == OK:
+		var line := pipe.get_line()
+		if line == "" and pipe.get_error() != OK:
+			break
+		var ev := Importer.parse_event(line)
+		if ev.is_empty():
+			continue
+		match str(ev.event):
+			"opened":
+				_helper_said.call_deferred("Recording %s." % ev.get("device", "?"), false)
+			"error":
+				_helper_said.call_deferred(str(ev.get("message", "Microphone helper failed")), true)
+
+
+func _helper_said(text: String, is_error: bool) -> void:
+	helper_status = text
+	helper_message.emit(text, is_error)
+
+
+func _stop_helper() -> void:
+	# Kill it first: its stdout then ends, which lets the reader thread finish.
+	# (If the game itself dies, the helper exits when its stdin closes.)
+	if _helper_pid > 0 and OS.is_process_running(_helper_pid):
+		Importer.kill_tree(_helper_pid)
+	_helper_pid = -1
+	if _helper_thread and _helper_thread.is_started():
+		_helper_thread.wait_to_finish()
+	_helper_thread = null
+	if _helper_pipe:
+		_helper_pipe.close()
+		_helper_pipe = null
+	_helper_spec = ""
 
 
 static func estimate_lag(env_mic: PackedFloat32Array, env_ref: PackedFloat32Array, max_blocks: int) -> int:

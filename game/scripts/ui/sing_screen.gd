@@ -29,6 +29,7 @@ var _paused := false
 var _ended := false
 var _last_audio_ms := 0.0
 var _video_check := 0.0
+var _video_started := false
 var _hint_left := 0.0
 var _tail_ms := -1.0  # scoring time left after the audio has ended
 
@@ -176,7 +177,7 @@ func _start() -> void:
 	if _guide:
 		_guide.play()
 	if _video:
-		_video.play()
+		_sync_video(false)  # starts it now, or once a positive offset is reached
 
 
 func audio_ms() -> float:
@@ -224,7 +225,7 @@ func _process(delta: float) -> void:
 	_score_label.text = str(scorer.score(score_t))
 	if _video:
 		_video_check -= delta
-		if _video_check <= 0.0:
+		if _video_check <= 0.0 or not _video_started:
 			_video_check = 2.0
 			_sync_video(false)
 
@@ -290,9 +291,16 @@ static func _target_pitch(line: Dictionary, t: float) -> float:
 
 
 func _sync_video(force: bool) -> void:
-	# Theora runs on its own clock; pull it back if it drifts from the music.
+	# The video starts when the music reaches video.offset_ms (a negative offset
+	# skips into it). Theora runs on its own clock, so pull it back if it drifts.
 	var want := (audio_ms() - song.video_offset_ms) / 1000.0
 	if want < 0.0:
+		return
+	if not _video_started:
+		_video_started = true
+		_video.play()
+		if want > 0.05:
+			_video.stream_position = want
 		return
 	if force or absf(_video.stream_position - want) > 0.3:
 		_video.stream_position = want

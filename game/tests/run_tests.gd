@@ -238,6 +238,40 @@ func test_app_smoke() -> void:
 		main.screen.app.show_library(main.screen.song.dir)
 		await get_tree().process_frame
 		check(main.screen is LibraryScreen, "back to the library")
+	await _video_offset(main)
 	main.queue_free()
 	for i in 3:
 		await get_tree().process_frame
+
+
+func _video_offset(main: Control) -> void:
+	# A song whose video starts 600 ms into the music.
+	var dir := ProjectSettings.globalize_path("user://test_video_song")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var fx := ProjectSettings.globalize_path(FIXTURES)
+	DirAccess.copy_absolute(fx.path_join("Test Artist - Sine Song/instrumental.ogg"), dir.path_join("instrumental.ogg"))
+	DirAccess.copy_absolute(fx.path_join("media/background.ogv"), dir.path_join("background.ogv"))
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(
+			fx.path_join("Test Artist - Sine Song/song.json")))
+	data["video"] = {"file": "background.ogv", "offset_ms": 600}
+	var f := FileAccess.open(dir.path_join("song.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(data))
+	f.close()
+	main.show_sing(SongMap.load_dir(dir))
+	await get_tree().process_frame
+	var sing = main.screen
+	check(sing._video != null, "the video loads")
+	var early_ok := true
+	var started_at := -1.0
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 6000 and main.screen == sing and is_instance_valid(sing):
+		await get_tree().process_frame
+		if not is_instance_valid(sing) or not sing._started or sing._ended:
+			continue
+		var pos: float = sing._last_audio_ms
+		if pos < 500.0 and sing._video.is_playing():
+			early_ok = false
+		if started_at < 0.0 and sing._video.is_playing():
+			started_at = pos
+	check(early_ok, "the video waits for its offset")
+	check(started_at >= 590.0 and started_at < 900.0, "the video starts at its offset (%.0f ms)" % started_at)

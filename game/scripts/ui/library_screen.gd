@@ -4,8 +4,8 @@ extends Control
 
 const Main := preload("res://scripts/ui/main.gd")
 const SettingsDialog := preload("res://scripts/ui/settings_dialog.gd")
-const MEDIA_FILTERS := ["*.mp3, *.flac, *.wav, *.ogg, *.m4a, *.opus, *.mp4, *.mkv, *.webm ; Audio or video",
-		"*.txt ; UltraStar song"]
+# UltraStar .txt charts are not offered: `karaoke-gen import` takes media only.
+const MEDIA_FILTERS := ["*.mp3, *.flac, *.wav, *.ogg, *.m4a, *.opus, *.mp4, *.mkv, *.webm ; Audio or video"]
 
 var app  # main.gd
 ## Song folder to select once the list is loaded (after an import or a song).

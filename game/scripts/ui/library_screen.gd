@@ -50,6 +50,7 @@ func _ready() -> void:
 	head.add_child(Main.big_label("Karaoke", 64, Main.ACCENT))
 	head.add_child(_spacer())
 	head.add_child(_button("Settings", _open_settings))
+	head.add_child(_button("Quit", quit_app))
 
 	# Import row
 	var panel := PanelContainer.new()
@@ -337,6 +338,13 @@ func _browse() -> void:
 func _on_files_dropped(files: PackedStringArray) -> void:
 	if not files.is_empty():
 		_link.text = files[0]
+
+
+func quit_app() -> void:
+	## Stops an import first, so no generator is left running in the background.
+	if app.importer.running:
+		app.importer.cancel()
+	get_tree().quit()
 
 
 func _open_settings() -> void:

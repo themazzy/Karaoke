@@ -171,6 +171,13 @@ func test_song_map() -> void:
 	check(song.line_at(1800.0) == -1, "after the end there is no line")
 	check(song.line_at(300.0, 1) == 0, "the hint can go backwards")
 	check(SongMap.line_text(song.lines[0]) == "Hello", "line text '%s'" % SongMap.line_text(song.lines[0]))
+	var duet := SongMap.load_dir(ProjectSettings.globalize_path(FIXTURES.path_join("Duo - Two Voices")))
+	check(duet.is_duet() and duet.parts.size() == 2, "a duet has two parts")
+	check(duet.parts[1].name == "Ben" and duet.lines[0].notes[0].text == "Hi ", "part 1 is selected first")
+	duet.select_part(1)
+	check(duet.lines[0].notes[0].text == "Yo ", "choosing part 2 switches the lines")
+	check(duet.lyrics_source == "usdb:42", "chart source is read")
+	check(not song.is_duet(), "a single part is not a duet")
 	check(not SongMap.from_dict({"format": "other"}).is_valid(), "wrong format refused")
 	check("newer" in SongMap.from_dict({"format": "karaoke-map", "version": 9}).error, "newer version refused")
 	check(not SongMap.from_dict({"format": "karaoke-map", "version": 1, "tracks": [{"lines": []}]}).is_valid(),
@@ -183,6 +190,10 @@ func test_parse_event() -> void:
 	check(Importer.parse_event("Downloading model...").is_empty(), "plain text is not an event")
 	check(Importer.parse_event('{"no_event": 1}').is_empty(), "JSON without event is ignored")
 	check(Importer.parse_event("{broken").is_empty(), "broken JSON is ignored")
+	var st = get_tree().root.get_node("Settings")
+	st.use_usdb = false
+	check("--no-usdb" in Importer.command_for("x")[1], "USDB can be turned off")
+	st.use_usdb = true
 	var cmd := Importer.command_for("https://youtu.be/x")
 	check(cmd[1].has("--json") and cmd[1].has("https://youtu.be/x"), "command has the source and --json")
 
@@ -197,7 +208,7 @@ func test_scores() -> void:
 
 func test_library_scan() -> void:
 	var found := LibraryScreen.scan(ProjectSettings.globalize_path(FIXTURES))
-	check(found.size() == 1 and found[0].title == "Sine Song", "scan finds the fixture")
+	check(found.size() == 2 and found[1].title == "Sine Song", "scan finds the fixtures")
 	check(LibraryScreen.scan("/does/not/exist").is_empty(), "missing folder is empty")
 	check(LibraryScreen.note_name(60.0) == "C4" and LibraryScreen.note_name(69.4) == "A4", "note names")
 
@@ -222,7 +233,11 @@ func test_app_smoke() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	check(main.screen is LibraryScreen, "starts on the library")
-	check(main.screen.songs.size() == 1, "library lists the fixture")
+	check(main.screen.songs.size() == 2, "library lists the fixtures")
+	check(main.screen._part.visible, "the duet shows a part picker")
+	main.screen._list.select(1)
+	main.screen._update_buttons()
+	check(not main.screen._part.visible, "a solo song hides it")
 	main.screen._sing()
 	await get_tree().process_frame
 	check(main.screen is SingScreen, "Sing opens the sing screen")

@@ -52,5 +52,5 @@ Songs/Artist - Title/
 
 `karaoke-gen export-ultrastar` writes `song.txt` with `#BPM:1200` (one beat = 12.5 ms) and
 `#GAP` at the first note. Note marks map 1:1 (`:` normal, `*` golden, `F` freestyle, `R` rap).
-`karaoke-gen convert-ultrastar` reads UltraStar files, including old cp1250-encoded Czech ones;
-for duets only singer P1 is imported for now.
+`karaoke-gen convert-ultrastar` reads UltraStar files, including old cp1250-encoded Czech ones.
+Duets (`P1`/`P2`, `P3` = both) become one track per singer, named from `#P1`/`#P2`.

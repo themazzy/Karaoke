@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, align, lrclib, media, pitch, separate, ultrastar, youtube
+from . import __version__, align, lrclib, media, pitch, separate, ultrastar, usdb, youtube
 from .chart import SongMap, Track
 from .lyrics_text import LyricLine, looks_czech, parse_lrc, parse_plain, parse_subtitles
 from .notes import TimedLine, TimedSyllable, build_notes
@@ -39,6 +39,8 @@ class ImportOptions:
     aligner: str = "auto"  # auto | whisperx | voicing
     device: str | None = None
     ultrastar: bool = True
+    usdb: bool = True  # look for a hand-made chart on USDB first (needs a login)
+    usdb_id: int | None = None  # use this USDB chart
     force: set[str] = field(default_factory=set)  # step names to redo
 
 
@@ -125,6 +127,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         yt.subtitles = {k: cache / v.name for k, v in yt.subtitles.items()}
     p.info(f"{artist} - {title}", artist=artist, title=title)
 
+    # 2b. A hand-made chart from USDB replaces lyrics, alignment and charting.
+    usdb_chart, usdb_hit_id = _usdb_chart(opt, artist, title, cache, p, src)
+
     # A redone step invalidates every step that consumes its output.
     upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
                 "encode": {"decode", "separate"}, "video": {"decode"}}
@@ -203,6 +208,11 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         pitch.save(curve, pitch_file)
         pitch_meta.write_text(json.dumps({"method": pitch_method}), encoding="utf-8")
 
+    if usdb_chart is not None:
+        return _finish_usdb(opt, p, usdb_chart, usdb_hit_id, song_dir, src, yt, tags, artist,
+                            title, duration_s, curve, pitch_file, original_wav, inst_wav,
+                            vocals_wav, cached, force)
+
     # 6. Lyrics
     p.step("lyrics")
     choice = find_lyrics(opt, src, tags, yt, duration_s, p)
@@ -267,34 +277,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         meta["url"] = yt.info.get("webpage_url", opt.source)
 
     # 9. Encode for the game
-    with_video = media.has_video(src)
-    p.step("encode", "Ogg Vorbis stems" + (", Ogg Theora video" if with_video else ""))
-    audio = {}
-    for name, wav in (("original", original_wav), ("instrumental", inst_wav),
-                      ("vocals", vocals_wav)):
-        ogg = song_dir / f"{name}.ogg"
-        if not cached("encode", ogg):
-            media.to_ogg(wav, ogg)
-        audio[name] = ogg.name
-    audio["offset_ms"] = 0
-    video = None
-    if with_video:
-        ogv = song_dir / "background.ogv"
-        # The video depends only on the source, so redoing the stems does not
-        # repeat this slow (single-threaded Theora) encode.
-        if "encode" in force or not cached("video", ogv):
-            media.to_theora(src, ogv)
-        video = {"file": ogv.name, "offset_ms": 0}
-    cover = song_dir / "cover.jpg"
-    if not cover.exists():
-        if tags.get("cover"):
-            cover.write_bytes(tags["cover"])
-        elif video:
-            media.video_thumbnail(src, cover, at_s=min(10.0, duration_s / 3))
-        else:
-            media.extract_cover(src, cover)
-    if cover.exists():
-        meta["cover"] = cover.name
+    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p)
+    _cover(song_dir, src, tags, video, duration_s, meta)
 
     song = SongMap(
         meta={k: v for k, v in meta.items() if v is not None},
@@ -317,6 +301,148 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     notes = sum(len(x.notes) for x in lines)
     p.done(str(song_dir), lines=len(lines), notes=notes, problems=len(problems))
     return song_dir
+
+
+def _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p):
+    with_video = media.has_video(src)
+    p.step("encode", "Ogg Vorbis stems" + (", Ogg Theora video" if with_video else ""))
+    audio = {}
+    for name, wav in (("original", original_wav), ("instrumental", inst_wav),
+                      ("vocals", vocals_wav)):
+        ogg = song_dir / f"{name}.ogg"
+        if not cached("encode", ogg):
+            media.to_ogg(wav, ogg)
+        audio[name] = ogg.name
+    audio["offset_ms"] = 0
+    video = None
+    if with_video:
+        ogv = song_dir / "background.ogv"
+        # The video depends only on the source, so redoing the stems does not
+        # repeat this slow (single-threaded Theora) encode.
+        if "encode" in force or not cached("video", ogv):
+            media.to_theora(src, ogv)
+        video = {"file": ogv.name, "offset_ms": 0}
+    return audio, video
+
+
+def _cover(song_dir, src, tags, video, duration_s, meta) -> None:
+    cover = song_dir / "cover.jpg"
+    if not cover.exists():
+        if tags.get("cover"):
+            cover.write_bytes(tags["cover"])
+        elif video:
+            media.video_thumbnail(src, cover, at_s=min(10.0, duration_s / 3))
+        else:
+            media.extract_cover(src, cover)
+    if cover.exists():
+        meta["cover"] = cover.name
+
+
+def _usdb_chart(opt: ImportOptions, artist: str, title: str, cache: Path, p: Progress,
+                src: Path | None = None):
+    """(SongMap from a USDB chart, its id) or (None, None) to generate one."""
+    # Lyrics the user supplied (--lyrics or a sidecar .lrc/.txt) win over USDB.
+    sidecar = src is not None and any(src.with_suffix(x).exists() for x in (".lrc", ".txt"))
+    if not opt.usdb or opt.offline or opt.lyrics_file or sidecar:
+        p.step("usdb", "skipped", cached=True)
+        return None, None
+    creds = usdb.credentials()
+    if creds is None:
+        p.step("usdb", "no USDB login in Settings; generating the chart", cached=True)
+        return None, None
+    p.step("usdb", f"looking for {artist} - {title}")
+    try:
+        client = usdb.Client(*creds)
+        song_id = opt.usdb_id
+        if song_id is None:
+            hit = usdb.find(client, artist, title)
+            if hit is None:
+                p.info("no chart on USDB; generating one")
+                return None, None
+            song_id = hit.song_id
+            p.info(f"USDB chart #{hit.song_id}: {hit.artist} - {hit.title}", usdb_id=hit.song_id)
+        txt_file = cache / f"usdb_{song_id}.txt"
+        if txt_file.exists():
+            txt = txt_file.read_text(encoding="utf-8")
+        else:
+            txt = client.get_txt(song_id)
+            txt_file.write_text(txt, encoding="utf-8")
+        chart = ultrastar.parse(txt, title)
+        if not any(t.lines for t in chart.tracks):
+            p.warn(f"USDB chart #{song_id} has no notes; generating one")
+            return None, None
+        return chart, song_id
+    except (usdb.UsdbError, OSError, ValueError) as e:
+        p.warn(f"USDB lookup failed ({e}); generating the chart")
+        return None, None
+
+
+def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path, yt, tags,
+                 artist: str, title: str, duration_s: float, curve, pitch_file: Path,
+                 original_wav: Path, inst_wav: Path, vocals_wav: Path, cached, force) -> Path:
+    """Lines a USDB chart up with the imported recording and writes the song."""
+    p.step("lyrics", f"from USDB chart #{song_id}", cached=True)
+    p.step("align", "matching the chart to this recording")
+    notes = [(n.t, n.d, n.pitch, n.type) for tr in chart.tracks for n in tr.notes()]
+    shift, best, unshifted = usdb.align_offset(notes, curve.hz, curve.confidence, curve.hop_ms)
+    if best >= 0.2 and best >= unshifted + 0.03:
+        applied = shift
+    else:
+        applied = 0
+    if best < 0.2:
+        p.warn(f"the USDB chart matches this recording poorly ({best:.0%} of notes); "
+               "check the timing in the game")
+    p.info(f"chart shifted by {applied} ms ({best:.0%} of note time matches the singer)",
+           shift_ms=applied, match=round(best, 3))
+    for tr in chart.tracks:
+        for line in tr.lines:
+            line.start_ms += applied
+            line.end_ms += applied
+            for n in line.notes:
+                n.t += applied
+    p.step("chart", f"{len(chart.tracks)} part(s) from USDB")
+    lang = chart.meta.get("language", "")
+    meta = {
+        "title": chart.meta.get("title") or title, "artist": chart.meta.get("artist") or artist,
+        "album": tags.get("album"), "language": _lang_code(lang),
+        "duration_ms": int(duration_s * 1000),
+        "source": "youtube" if yt else "file", "lyrics_source": f"usdb:{song_id}",
+        "usdb_id": song_id, "generator": f"karaoke-gen {__version__}",
+    }
+    if yt:
+        meta["url"] = yt.info.get("webpage_url", opt.source)
+    audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p)
+    _cover(song_dir, src, tags, video, duration_s, meta)
+    song = SongMap(
+        meta={k: v for k, v in meta.items() if v not in (None, "")},
+        audio=audio, tracks=chart.tracks,
+        pitch_curve={"file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
+                     "layout": "f32le hz,confidence"},
+        video=video,
+    )
+    problems = song.validate()
+    for msg in problems[:10]:
+        p.warn(msg)
+    song.save(song_dir / "song.json")
+    if opt.ultrastar:
+        ultrastar.export(song, song_dir / "song.txt")
+    lines = sum(len(t.lines) for t in song.tracks)
+    notes_n = sum(len(t.notes()) for t in song.tracks)
+    p.done(str(song_dir), lines=lines, notes=notes_n, problems=len(problems),
+           parts=len(song.tracks))
+    return song_dir
+
+
+_LANGS = {"czech": "cs", "english": "en", "german": "de", "slovak": "sk", "polish": "pl",
+          "french": "fr", "spanish": "es", "italian": "it", "japanese": "ja", "korean": "ko"}
+
+
+def _lang_code(name: str) -> str:
+    name = (name or "").strip()
+    if len(name) == 2:
+        return name.lower()
+    first = name.split(",")[0].split("/")[0].strip().lower()
+    return _LANGS.get(first, first[:2] if first else "")
 
 
 # Files the generator writes; nothing else in a song folder is ever deleted.

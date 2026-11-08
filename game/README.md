@@ -26,6 +26,10 @@ folders, the uv command, the microphone and its delay in **Settings**.
 - **Esc** pauses (resume, restart, original vocals, back). **V** turns the original
   singer's voice on or off (the separated vocal track, mixed under the music);
   **-** and **+** change its volume. Settings has the same switch and a volume slider.
+- Duets show **Sing as** in the library: pick a singer's part before you start.
+- Songs marked **USDB** use a hand-made chart from usdb.animux.de. Enter your free USDB
+  login in Settings → General (it is stored only on this PC); without it, songs are
+  charted automatically.
 - If hits seem to register late, raise **Mic delay** in Settings; lower it if early.
 
 ## Microphone (Settings → Microphone)

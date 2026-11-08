@@ -36,6 +36,8 @@ def _cmd_import(args, argv: list[str]) -> int:
         aligner=args.aligner,
         device=args.device,
         ultrastar=not args.no_ultrastar,
+        usdb=not args.no_usdb,
+        usdb_id=args.usdb_id,
         force=set(args.force or []),
     )
     try:
@@ -133,7 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--title")
     imp.add_argument("--lang", help="lyrics language code, e.g. cs or en (default: detect)")
     imp.add_argument("--lyrics", help=".lrc or .txt lyrics file to use")
-    imp.add_argument("--offline", action="store_true", help="skip LRCLIB lookups")
+    imp.add_argument("--offline", action="store_true", help="skip LRCLIB and USDB lookups")
+    imp.add_argument("--no-usdb", action="store_true",
+                     help="always generate the chart, never use a USDB one")
+    imp.add_argument("--usdb-id", type=int,
+                     help="use this USDB chart (needs USDB_USER and USDB_PASSWORD)")
     imp.add_argument("--model", help="separation model file name (audio-separator)")
     imp.add_argument("--pitch", choices=["auto", "crepe", "pyin"], default="auto")
     imp.add_argument("--aligner", choices=["auto", "whisperx", "voicing"], default="auto")

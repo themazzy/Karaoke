@@ -27,6 +27,10 @@ var remove_bleed := true
 var monitor := false
 var monitor_volume := 60
 var monitor_reverb := 35
+## USDB (usdb.animux.de) login for hand-made charts; stored only on this PC.
+var use_usdb := true
+var usdb_user := ""
+var usdb_password := ""
 
 
 func _ready() -> void:
@@ -60,6 +64,9 @@ func load_settings() -> void:
 	monitor = cfg.get_value("mic", "monitor", false)
 	monitor_volume = clampi(cfg.get_value("mic", "monitor_volume", 60), 0, 100)
 	monitor_reverb = clampi(cfg.get_value("mic", "monitor_reverb", 35), 0, 100)
+	use_usdb = cfg.get_value("usdb", "enabled", true)
+	usdb_user = cfg.get_value("usdb", "user", "")
+	usdb_password = cfg.get_value("usdb", "password", "")
 
 
 func save_settings() -> void:
@@ -77,6 +84,9 @@ func save_settings() -> void:
 	cfg.set_value("mic", "monitor", monitor)
 	cfg.set_value("mic", "monitor_volume", monitor_volume)
 	cfg.set_value("mic", "monitor_reverb", monitor_reverb)
+	cfg.set_value("usdb", "enabled", use_usdb)
+	cfg.set_value("usdb", "user", usdb_user)
+	cfg.set_value("usdb", "password", usdb_password)
 	cfg.save(PATH)
 
 

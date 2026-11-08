@@ -16,8 +16,13 @@ var offset_ms := 0  # added to every note time
 var video_file := ""
 var video_offset_ms := 0
 var cover_file := ""
-## [{start_ms, end_ms, notes: [{t, d, pitch, text, type}]}], first track only.
+## Lines of the selected part: [{start_ms, end_ms, notes: [{t, d, pitch, text, type}]}].
 var lines: Array = []
+## Every part (one per singer; two or more make a duet): [{name, lines}].
+var parts: Array = []
+var part := 0
+## Where the chart came from, e.g. "usdb:1234", "lrclib:...", "whisper".
+var lyrics_source := ""
 var error := ""
 
 
@@ -56,6 +61,7 @@ func _read(data: Dictionary) -> void:
 	language = str(meta.get("language", ""))
 	duration_ms = int(meta.get("duration_ms", 0))
 	cover_file = str(meta.get("cover", ""))
+	lyrics_source = str(meta.get("lyrics_source", ""))
 	audio = data.get("audio", {})
 	offset_ms = int(audio.get("offset_ms", 0))
 	var video = data.get("video")
@@ -66,23 +72,39 @@ func _read(data: Dictionary) -> void:
 	if tracks.is_empty():
 		error = "no tracks"
 		return
-	for line in tracks[0].get("lines", []):
-		var notes := []
-		for n in line.get("notes", []):
-			notes.append({
-				"t": int(n.get("t", 0)), "d": maxi(1, int(n.get("d", 1))),
-				"pitch": int(n.get("pitch", 60)), "text": str(n.get("text", "")),
-				"type": str(n.get("type", "normal")),
+	for ti in tracks.size():
+		var track: Dictionary = tracks[ti] if typeof(tracks[ti]) == TYPE_DICTIONARY else {}
+		var part_lines := []
+		for line in track.get("lines", []):
+			var notes := []
+			for n in line.get("notes", []):
+				notes.append({
+					"t": int(n.get("t", 0)), "d": maxi(1, int(n.get("d", 1))),
+					"pitch": int(n.get("pitch", 60)), "text": str(n.get("text", "")),
+					"type": str(n.get("type", "normal")),
+				})
+			if notes.is_empty():
+				continue
+			part_lines.append({
+				"start_ms": int(line.get("start_ms", notes[0].t)),
+				"end_ms": int(line.get("end_ms", notes[-1].t + notes[-1].d)),
+				"notes": notes,
 			})
-		if notes.is_empty():
-			continue
-		lines.append({
-			"start_ms": int(line.get("start_ms", notes[0].t)),
-			"end_ms": int(line.get("end_ms", notes[-1].t + notes[-1].d)),
-			"notes": notes,
-		})
-	if lines.is_empty():
+		if not part_lines.is_empty():
+			parts.append({"name": str(track.get("singer", "P%d" % (ti + 1))), "lines": part_lines})
+	if parts.is_empty():
 		error = "the chart has no notes"
+		return
+	select_part(0)
+
+
+func select_part(i: int) -> void:
+	part = clampi(i, 0, parts.size() - 1)
+	lines = parts[part].lines
+
+
+func is_duet() -> bool:
+	return parts.size() > 1
 
 
 func is_valid() -> bool:

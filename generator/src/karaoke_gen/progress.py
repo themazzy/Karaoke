@@ -9,7 +9,7 @@ import time
 
 log = logging.getLogger("karaoke_gen")
 
-STEPS = ["download", "metadata", "decode", "separate", "pitch", "lyrics", "align", "chart",
+STEPS = ["download", "metadata", "usdb", "decode", "separate", "pitch", "lyrics", "align", "chart",
          "encode"]
 
 

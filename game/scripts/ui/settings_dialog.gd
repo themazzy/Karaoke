@@ -12,6 +12,9 @@ var _gen: LineEdit
 var _songs: LineEdit
 var _uv: LineEdit
 var _guide: CheckBox
+var _usdb: CheckBox
+var _usdb_user: LineEdit
+var _usdb_pass: LineEdit
 var _guide_vol: HSlider
 var _mic: OptionButton
 var _latency: SpinBox
@@ -41,6 +44,16 @@ func _init() -> void:
 	_uv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_uv.tooltip_text = "uv, or its full path if it is not on PATH"
 	_row(general, "uv command", _uv)
+	_usdb = _check(general, "USDB charts", "Use a hand-made chart from usdb.animux.de when there is one")
+	_usdb_user = LineEdit.new()
+	_usdb_user.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_usdb_user.placeholder_text = "your USDB username (free account)"
+	_row(general, "USDB user", _usdb_user)
+	_usdb_pass = LineEdit.new()
+	_usdb_pass.secret = true
+	_usdb_pass.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_usdb_pass.placeholder_text = "stored only on this PC"
+	_row(general, "USDB password", _usdb_pass)
 	_guide = _check(general, "Original vocals", "Keep the original singer in the music (V while singing)")
 	_guide_vol = _slider(general, "Their volume", 5, 100, 5, "%d %%")
 
@@ -97,6 +110,9 @@ func open() -> void:
 	_gen.text = Settings.generator_dir
 	_songs.text = Settings.songs_dir
 	_uv.text = Settings.uv_command
+	_usdb.button_pressed = Settings.use_usdb
+	_usdb_user.text = Settings.usdb_user
+	_usdb_pass.text = Settings.usdb_password
 	_guide.button_pressed = Settings.guide_vocal
 	_guide_vol.value = maxi(5, Settings.guide_volume)
 	_mic.clear()
@@ -130,6 +146,9 @@ func _save() -> void:
 	Settings.generator_dir = _gen.text.strip_edges()
 	Settings.songs_dir = _songs.text.strip_edges()
 	Settings.uv_command = _uv.text.strip_edges() if _uv.text.strip_edges() != "" else "uv"
+	Settings.use_usdb = _usdb.button_pressed
+	Settings.usdb_user = _usdb_user.text.strip_edges()
+	Settings.usdb_password = _usdb_pass.text
 	Settings.guide_vocal = _guide.button_pressed
 	Settings.guide_volume = int(_guide_vol.value)
 	Settings.mic_device = "" if _mic.selected <= 0 else _mic.get_item_text(_mic.selected)

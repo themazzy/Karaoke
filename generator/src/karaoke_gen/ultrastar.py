@@ -67,21 +67,28 @@ _NOTE = re.compile(r"^([:*FRG])\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s?(.*)$")
 
 
 def load(path: Path) -> SongMap:
-    """Read an UltraStar file (single-singer or the first singer of a duet)."""
+    """Read an UltraStar file. Duets become one track per singer (P1, P2)."""
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp1250")  # old Czech song files
+    return parse(text, path.stem, path.parent)
+
+
+def parse(text: str, name: str = "", base: Path | None = None) -> SongMap:
+    """Parse UltraStar text (e.g. downloaded from USDB) into a SongMap."""
+    text = text.lstrip("\ufeff")
     headers: dict[str, str] = {}
-    notes_raw: list[tuple[str, int, int, int, str]] = []
-    breaks: list[int] = []
+    # Per singer: notes (mark, beat, length, pitch, syllable) and line breaks.
+    notes_raw: dict[int, list[tuple[str, int, int, int, str]]] = {}
+    breaks: dict[int, list[int]] = {}
+    rel_offset: dict[int, int] = {}
     relative = False
-    rel_offset = 0
-    singer = 1
+    singers = [1]
     for row in text.splitlines():
         row = row.rstrip("\r\n")
-        if not row:
+        if not row.strip():
             continue
         if m := _HEADER.match(row):
             headers[m.group(1).upper()] = m.group(2).strip()
@@ -90,22 +97,25 @@ def load(path: Path) -> SongMap:
             continue
         if row.startswith("E"):
             break
-        if row.startswith("P"):
-            singer = int(re.sub(r"\D", "", row) or 1)
-            continue
-        if singer != 1:
+        if row.startswith("P") and row[1:].strip().isdigit():
+            n = int(row[1:].strip())
+            # "P3" in some duet files means both singers.
+            singers = [1, 2] if n == 3 else [n]
             continue
         if row.startswith("-"):
             parts = row[1:].split()
             if parts:
-                b = int(parts[0]) + rel_offset
-                breaks.append(b)
-                if relative:
-                    rel_offset += int(parts[1]) if len(parts) > 1 else int(parts[0])
+                for sg in singers:
+                    off = rel_offset.get(sg, 0)
+                    breaks.setdefault(sg, []).append(int(parts[0]) + off)
+                    if relative:
+                        rel_offset[sg] = off + (int(parts[1]) if len(parts) > 1 else int(parts[0]))
             continue
         if m := _NOTE.match(row):
             mark, b0, length, pitch, syl = m.groups()
-            notes_raw.append((mark, int(b0) + rel_offset, int(length), int(pitch), syl))
+            for sg in singers:
+                notes_raw.setdefault(sg, []).append(
+                    (mark, int(b0) + rel_offset.get(sg, 0), int(length), int(pitch), syl))
 
     bpm = float(headers.get("BPM", "300").replace(",", "."))
     gap = float(headers.get("GAP", "0").replace(",", "."))
@@ -114,23 +124,31 @@ def load(path: Path) -> SongMap:
     def ms(b: float) -> int:
         return int(round(gap + b * beat_ms))
 
-    lines: list[Line] = []
-    cur: list[Note] = []
-    bi = 0
-    for mark, b0, length, pitch, syl in notes_raw:
-        while bi < len(breaks) and b0 >= breaks[bi]:
-            if cur:
-                lines.append(Line(cur[0].t, ms(breaks[bi]), cur))
-                cur = []
-            bi += 1
-        cur.append(Note(ms(b0), max(1, ms(b0 + length) - ms(b0)), pitch + 60, syl,
-                        _TYPE.get(mark, "normal")))
-    if cur:
-        lines.append(Line(cur[0].t, cur[-1].end, cur))
-    for line in lines:
-        line.end_ms = max(line.end_ms, line.notes[-1].end)
+    tracks: list[Track] = []
+    for sg in sorted(notes_raw):
+        raw_notes = sorted(notes_raw[sg], key=lambda n: n[1])
+        brk = sorted(breaks.get(sg, []))
+        lines: list[Line] = []
+        cur: list[Note] = []
+        bi = 0
+        for mark, b0, length, pitch, syl in raw_notes:
+            while bi < len(brk) and b0 >= brk[bi]:
+                if cur:
+                    lines.append(Line(cur[0].t, ms(brk[bi]), cur))
+                    cur = []
+                bi += 1
+            cur.append(Note(ms(b0), max(1, ms(b0 + length) - ms(b0)), pitch + 60, syl,
+                            _TYPE.get(mark, "normal")))
+        if cur:
+            lines.append(Line(cur[0].t, cur[-1].end, cur))
+        for line in lines:
+            line.end_ms = max(line.end_ms, line.notes[-1].end)
+        label = headers.get(f"P{sg}") or headers.get(f"DUETSINGERP{sg}") or f"P{sg}"
+        tracks.append(Track(label, lines))
+    if not tracks:
+        tracks = [Track("P1", [])]
 
-    base = path.parent
+    base = base or Path(".")
     audio = {}
     src = headers.get("AUDIO") or headers.get("MP3")
     if src:
@@ -140,7 +158,7 @@ def load(path: Path) -> SongMap:
     if headers.get("VOCALS"):
         audio["vocals"] = headers["VOCALS"]
     meta = {
-        "title": headers.get("TITLE", path.stem),
+        "title": headers.get("TITLE", name),
         "artist": headers.get("ARTIST", ""),
         "language": headers.get("LANGUAGE", ""),
         "source": "ultrastar",
@@ -148,4 +166,6 @@ def load(path: Path) -> SongMap:
     if headers.get("COVER") and (base / headers["COVER"]).exists():
         meta["cover"] = headers["COVER"]
     video = {"file": headers["VIDEO"]} if headers.get("VIDEO") else None
-    return SongMap(meta=meta, audio=audio, tracks=[Track("P1", lines)], video=video)
+    if headers.get("VIDEO"):
+        meta["ultrastar_video_tag"] = headers["VIDEO"]
+    return SongMap(meta=meta, audio=audio, tracks=tracks, video=video)

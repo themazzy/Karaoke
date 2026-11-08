@@ -42,6 +42,7 @@ language); later imports reuse them.
 | --- | --- | --- |
 | download | yt-dlp (URLs only) | `.cache/source.mkv`, `source.info.json`, subtitles |
 | metadata | tinytag, yt-dlp info | artist, title, album, cover |
+| usdb | [USDB](https://usdb.animux.de) (needs a free account) | `.cache/usdb_<id>.txt` |
 | decode | FFmpeg | `.cache/original.wav` |
 | separate | audio-separator, BS-RoFormer (GPU) or MDX-Net (CPU) | `.cache/vocals.wav`, `.cache/instrumental.wav` |
 | pitch | torchcrepe (full, Viterbi), pYIN fallback | `.cache/vocals_pitch.f32`, `vocals_pitch.json` |
@@ -54,6 +55,15 @@ Each step is cached; run the same import again to resume, or use `--force align`
 redo a step. Lyrics are tried in this order: `--lyrics` file, a `.lrc`/`.txt` next to the
 song, lyrics in the file's tags, [LRCLIB](https://lrclib.net), YouTube creator subtitles,
 YouTube auto captions, and finally a Whisper transcription.
+
+### Hand-made charts from USDB
+
+When `USDB_USER` and `USDB_PASSWORD` are set (the game sets them from Settings; never put
+them on the command line), `import` first searches USDB for the artist and title. If a
+chart matches, its notes, lyrics and duet parts replace the generated ones: the lyrics,
+align and chart steps are skipped. The chart is shifted to fit the imported recording by
+matching its notes against the sung pitch (up to ±15 s). `--usdb-id N` picks a chart,
+`--no-usdb` turns the lookup off; `--offline`, `--lyrics` and a sidecar lyrics file skip it too.
 
 ## When something fails
 

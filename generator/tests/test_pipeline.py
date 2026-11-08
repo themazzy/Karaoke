@@ -435,3 +435,44 @@ def test_fingerprint_covers_the_tail_of_mid_sized_files(tmp_path):
     a.write_bytes(head + b"A" * (512 << 10))
     b.write_bytes(head + b"B" * (512 << 10))
     assert pipeline._fingerprint(a, str(a)) != pipeline._fingerprint(b, str(b))
+
+
+def test_usdb_chart_is_used_and_shifted_to_the_recording(tmp_path, stub_ml, monkeypatch, capsys):
+    from karaoke_gen import usdb
+
+    chart_txt = "\n".join([
+        "#TITLE:Píseň", "#ARTIST:Testovací kapela", "#LANGUAGE:Czech", "#BPM:300", "#GAP:500",
+        "#P1:Anna", "#P2:Ben",
+        # The stub singer sings 60, 62, 64, 65 from 1000 ms; this chart is 500 ms early.
+        "P1", ": 0 20 0 Hvěz", ": 20 20 2 do ", "- 45",
+        "P2", ": 60 20 4 Zpí", ": 80 30 5 vej ", "E",
+    ])
+
+    class FakeClient:
+        def __init__(self, user, password):
+            pass
+
+        def search(self, artist="", title="", limit=50):
+            return [usdb.UsdbHit(42, "Testovací kapela", "Píseň")]
+
+        def get_txt(self, song_id):
+            return chart_txt
+
+    monkeypatch.setenv("USDB_USER", "jan")
+    monkeypatch.setenv("USDB_PASSWORD", "secret")
+    monkeypatch.setattr(usdb, "Client", FakeClient)
+    src = tmp_path / "in" / "song.flac"
+    src.parent.mkdir()
+    _tone(src)
+    out = tmp_path / "Songs"
+    code = cli.main(["import", str(src), "--out", str(out), "--json"])
+    events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert code == 0, events
+    song = SongMap.load(out / "Testovací kapela - Píseň" / "song.json")
+    assert song.meta["lyrics_source"] == "usdb:42" and song.meta["language"] == "cs"
+    assert [t.singer for t in song.tracks] == ["Anna", "Ben"]
+    first = song.tracks[0].notes()[0]
+    assert abs(first.t - 1000) <= 20, first
+    assert song.tracks[1].lines[0].text == "Zpívej"
+    shift = [e for e in events if e.get("shift_ms") is not None][0]["shift_ms"]
+    assert abs(shift - 500) <= 20

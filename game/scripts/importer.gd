@@ -22,11 +22,15 @@ var _mutex := Mutex.new()
 
 
 static func command_for(source: String) -> Array:
-	## [program, args] for an import of `source` (URL or file path).
-	return [Settings.uv_command, [
+	## [program, args] for an import of `source` (URL or file path). The USDB
+	## login goes through the environment (see start), never the command line.
+	var args := [
 		"run", "--project", Settings.generator_dir, "karaoke-gen", "import", source,
 		"--out", Settings.songs_dir, "--json",
-	]]
+	]
+	if not Settings.use_usdb:
+		args.append("--no-usdb")
+	return [Settings.uv_command, args]
 
 
 func start(source: String) -> Error:
@@ -45,6 +49,9 @@ func start(source: String) -> Error:
 	OS.set_environment("PYTHONIOENCODING", "utf-8")
 	OS.set_environment("PYTHONUTF8", "1")
 	OS.set_environment("PYTHONUNBUFFERED", "1")
+	var with_usdb: bool = Settings.use_usdb and Settings.usdb_user != ""
+	OS.set_environment("USDB_USER", Settings.usdb_user if with_usdb else "")
+	OS.set_environment("USDB_PASSWORD", Settings.usdb_password if with_usdb else "")
 	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
 	if info.is_empty():
 		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → uv command)" % cmd[0], "")

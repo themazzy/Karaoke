@@ -1,0 +1,53 @@
+{
+ "format": "karaoke-map",
+ "version": 1,
+ "meta": {
+  "title": "Two Voices",
+  "artist": "Duo",
+  "language": "en",
+  "duration_ms": 2000,
+  "lyrics_source": "usdb:42"
+ },
+ "audio": {
+  "instrumental": "instrumental.ogg",
+  "offset_ms": 0
+ },
+ "tracks": [
+  {
+   "singer": "Anna",
+   "lines": [
+    {
+     "start_ms": 200,
+     "end_ms": 800,
+     "notes": [
+      {
+       "t": 200,
+       "d": 600,
+       "pitch": 69,
+       "text": "Hi ",
+       "type": "normal"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "singer": "Ben",
+   "lines": [
+    {
+     "start_ms": 900,
+     "end_ms": 1500,
+     "notes": [
+      {
+       "t": 900,
+       "d": 600,
+       "pitch": 64,
+       "text": "Yo ",
+       "type": "normal"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -22,6 +22,8 @@ var _log_box: Control
 var _list: ItemList
 var _sing_btn: Button
 var _difficulty: OptionButton
+var _part: OptionButton
+var _part_label: Label
 var _mic_label: Label
 var _mic_meter: ProgressBar
 var _empty: Label
@@ -123,6 +125,10 @@ func _ready() -> void:
 	_mic_label.custom_minimum_size.x = 260
 	bar.add_child(_mic_label)
 	bar.add_child(_spacer())
+	_part_label = Main.big_label("Sing as", 26, Main.MUTED)
+	bar.add_child(_part_label)
+	_part = OptionButton.new()
+	bar.add_child(_part)
 	bar.add_child(Main.big_label("Difficulty", 26, Main.MUTED))
 	_difficulty = OptionButton.new()
 	for d in Settings.DIFFICULTIES:
@@ -217,6 +223,10 @@ func refresh() -> void:
 		if not s.is_valid():
 			text += "   (can't play: %s)" % s.error
 		else:
+			if s.is_duet():
+				text += "   · duet"
+			if s.lyrics_source.begins_with("usdb:"):
+				text += "   · USDB"
 			var best := Scores.best(s.dir)
 			if best >= 0:
 				text += "   ★ %d" % best
@@ -242,12 +252,22 @@ func _selected_song() -> SongMap:
 func _update_buttons() -> void:
 	var s := _selected_song()
 	_sing_btn.disabled = s == null or not s.is_valid()
+	var duet := s != null and s.is_valid() and s.is_duet()
+	_part.visible = duet
+	_part_label.visible = duet
+	if duet:
+		_part.clear()
+		for p in s.parts:
+			_part.add_item(p.name)
+		_part.select(s.part)
 
 
 func _sing() -> void:
 	var s := _selected_song()
 	if s == null or not s.is_valid():
 		return
+	if s.is_duet() and _part.selected >= 0:
+		s.select_part(_part.selected)
 	app.show_sing(s)
 
 

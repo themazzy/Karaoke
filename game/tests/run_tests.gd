@@ -23,6 +23,8 @@ func _run() -> void:
 			test_library_scan]:
 		_current = t.get_method()
 		t.call()
+	_current = "test_importer_cancel"
+	await test_importer_cancel()
 	_current = "test_app_smoke"
 	await test_app_smoke()
 	print("%d checks, %d failed" % [checks, failures])
@@ -275,3 +277,48 @@ func _video_offset(main: Control) -> void:
 			started_at = pos
 	check(early_ok, "the video waits for its offset")
 	check(started_at >= 590.0 and started_at < 900.0, "the video starts at its offset (%.0f ms)" % started_at)
+
+
+func test_importer_cancel() -> void:
+	# A fake uv whose child keeps the stdout pipe open, like uv -> python -> ffmpeg.
+	if OS.get_name() == "Windows":
+		return
+	var settings = get_tree().root.get_node_or_null("Settings")
+	if settings == null:
+		return
+	var dir := ProjectSettings.globalize_path("user://fake_uv")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var script := dir.path_join("uv.sh")
+	var f := FileAccess.open(script, FileAccess.WRITE)
+	f.store_string("#!/bin/sh\necho '{\"event\": \"info\", \"message\": \"started\"}'\nsleep 30 &\nwait\n")
+	f.close()
+	OS.execute("chmod", ["+x", script])
+	var old_uv: String = settings.uv_command
+	var old_gen: String = settings.generator_dir
+	var old_songs: String = settings.songs_dir
+	settings.uv_command = script
+	settings.generator_dir = dir
+	settings.songs_dir = dir.path_join("Songs")
+	var imp := Importer.new()
+	add_child(imp)
+	var got := {"started": false, "failed": false}
+	imp.message.connect(func(_l, t): if t == "started": got.started = true)
+	imp.failed.connect(func(_t, _p): got.failed = true)
+	check(imp.start("song.mp3") == OK, "fake generator starts")
+	var t0 := Time.get_ticks_msec()
+	while not got.started and Time.get_ticks_msec() - t0 < 5000:
+		await get_tree().process_frame
+	check(got.started, "its output arrives")
+	imp.cancel()
+	t0 = Time.get_ticks_msec()
+	while imp.running and Time.get_ticks_msec() - t0 < 5000:
+		await get_tree().process_frame
+	check(not imp.running and got.failed, "cancel ends the import even with a child holding the pipe")
+	var out := []
+	# The bracket keeps grep from matching its own command line.
+	OS.execute("sh", ["-c", "ps -eo stat,args | grep '^[^Z].*sleep 3[0]'"], out)
+	check(str(out[0]).strip_edges() == "", "the child process is gone too")
+	settings.uv_command = old_uv
+	settings.generator_dir = old_gen
+	settings.songs_dir = old_songs
+	imp.queue_free()

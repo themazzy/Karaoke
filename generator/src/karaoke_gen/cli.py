@@ -129,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     imp = sub.add_parser("import", help="import a song file or YouTube link")
-    imp.add_argument("source", help="audio/video file or https:// URL")
+    imp.add_argument("source", help="audio/video file, https:// URL or usdb:<chart id>")
     imp.add_argument("--out", default="Songs", help="song library folder (default: Songs)")
     imp.add_argument("--artist")
     imp.add_argument("--title")
@@ -177,6 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     conv.add_argument("--out")
     conv.set_defaults(func=_cmd_convert)
 
+    us = sub.add_parser("usdb-search", help="search USDB charts (needs USDB_USER/PASSWORD)")
+    us.add_argument("query", help='"artist - title" or words of either')
+    us.add_argument("--limit", type=int, default=40)
+    us.set_defaults(func=_cmd_usdb_search)
+
     mic = sub.add_parser("mic-stream", help="stream extra microphones to the game (UDP)")
     mic.add_argument("--stream", action="append", required=True, metavar="DEVICE|CHANNEL",
                      help='input device name and channel (mix, left or right), repeatable')
@@ -184,6 +189,28 @@ def build_parser() -> argparse.ArgumentParser:
     mic.add_argument("--rate", type=float, default=16000.0, help="sample rate to send")
     mic.set_defaults(func=_cmd_mic_stream)
     return ap
+
+
+def _cmd_usdb_search(args, argv) -> int:
+    """USDB charts for a typed query, as one JSON line for the game."""
+    from dataclasses import asdict
+
+    from . import usdb
+
+    def say(**data) -> None:
+        print(json.dumps(data, ensure_ascii=False), flush=True)
+
+    creds = usdb.credentials()
+    if creds is None:
+        say(event="error", message="Enter your USDB login in Settings to search charts")
+        return 1
+    try:
+        hits = usdb.search_text(usdb.Client(*creds), args.query, args.limit)
+    except (usdb.UsdbError, OSError, ValueError) as e:
+        say(event="error", message=f"USDB search failed: {e}")
+        return 1
+    say(event="usdb_results", query=args.query, hits=[asdict(h) for h in hits])
+    return 0
 
 
 def _cmd_mic_stream(args, argv) -> int:

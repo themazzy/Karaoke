@@ -32,7 +32,7 @@ func _run() -> void:
 			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
 			test_library_scan, test_two_mics, test_delay_measure, test_calibration_helpers,
-			test_part_choices, test_player_settings, test_external_mic]:
+			test_part_choices, test_player_settings, test_external_mic, test_usdb_search]:
 		_current = t.get_method()
 		t.call()
 	_current = "test_importer_cancel"
@@ -255,6 +255,11 @@ func test_app_smoke() -> void:
 	main.screen._list.select(1)
 	main.screen._update_buttons()
 	check(not main.screen._part.visible, "a solo song hides it")
+	main.screen.show_hits([{"song_id": 5, "artist": "A", "title": "B", "rating": 4.0},
+			{"song_id": 6, "artist": "C", "title": "D"}])
+	check(main.screen._picker.visible and main.screen._hits_list.item_count == 2,
+			"USDB results are offered to pick from")
+	main.screen._picker.hide()
 	main.screen._sing()
 	await get_tree().process_frame
 	check(main.screen is SingScreen, "Sing opens the sing screen")
@@ -716,3 +721,18 @@ func test_external_mic() -> void:
 			"player 2 sings A4 through the helper (%s)" % str(v.midi))
 	check(is_nan(mic.voice(0).midi), "player 1 stays silent")
 	mic.free()
+
+
+func test_usdb_search() -> void:
+	check(Importer.is_source("https://www.youtube.com/watch?v=x"), "a link is imported as is")
+	check(Importer.is_source("usdb:11760"), "a picked chart is imported as is")
+	check(not Importer.is_source("Katy Perry - E.T."), "a song name is searched")
+	var out := 'Resolved 3 packages\n{"event": "usdb_results", "query": "q", "hits": [{"song_id": 7, "artist": "A", "title": "B", "language": "English", "rating": 4.5}]}\n'
+	var res := Importer.parse_search(out)
+	check(res.error == "" and res.hits.size() == 1 and int(res.hits[0].song_id) == 7, "search results parsed")
+	check(Importer.parse_search('{"event": "error", "message": "no login"}').error == "no login",
+			"search errors are shown")
+	check(Importer.parse_search("garbage").error != "", "no answer is an error")
+	var label := Importer.hit_label(res.hits[0])
+	check(label.contains("A - B") and label.contains("English") and label.contains("★"), "result label: " + label)
+	check(Importer.search_command("x y")[1].has("usdb-search"), "search runs usdb-search")

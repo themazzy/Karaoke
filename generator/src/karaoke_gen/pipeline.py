@@ -14,7 +14,7 @@ import re
 import shutil
 import threading
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import __version__, align, anchor, lrclib, media, pitch, separate, ultrastar, usdb, youtube
@@ -91,12 +91,34 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     staging = opt.out_dir / ".incoming" / uuid.uuid4().hex[:8]
     staging.mkdir(parents=True)
 
+    # 0. "usdb:<id>": a chart picked on USDB, with the video it was timed to.
+    usdb_txt = None
+    urls = [opt.source]
+    m = re.fullmatch(r"usdb:(\d+)", opt.source.strip(), re.I)
+    if m:
+        opt, usdb_txt, urls = _from_usdb(opt, int(m.group(1)), p)
+
     # 1. Source
     yt: youtube.Download | None = None
-    if youtube.is_url(opt.source):
-        p.step("download", opt.source)
+    if youtube.is_url(urls[0]):
         sub_langs = (opt.lang,) if opt.lang else ("cs", "en")
-        yt = youtube.download(opt.source, staging, langs=sub_langs)
+        for k, url in enumerate(urls):
+            try:
+                if url.startswith("ytsearch:"):
+                    url = youtube.search_url(url[len("ytsearch:"):])
+                    if url is None:
+                        raise RuntimeError("nothing found on YouTube")
+                p.step("download", url)
+                yt = youtube.download(url, staging, langs=sub_langs)
+                break
+            except RuntimeError as e:
+                if k + 1 == len(urls):
+                    raise
+                p.warn(f"could not download {url} ({e}); trying another video")
+                for f in staging.iterdir():
+                    f.unlink() if f.is_file() else shutil.rmtree(f, ignore_errors=True)
+        if m:
+            opt = replace(opt, source=yt.info.get("webpage_url") or url)
         src = yt.media
     else:
         src = Path(opt.source).expanduser().resolve()
@@ -123,6 +145,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         staging.parent.rmdir()  # only succeeds when no other import is running
     except OSError:
         pass
+    if usdb_txt is not None:
+        (cache / f"usdb_{opt.usdb_id}.txt").write_text(usdb_txt, encoding="utf-8")
     if yt:
         src = cache / yt.media.name
         yt.subtitles = {k: cache / v.name for k, v in yt.subtitles.items()}
@@ -409,6 +433,32 @@ def _cover(song_dir, src, tags, video, duration_s, meta) -> None:
             media.extract_cover(src, cover)
     if cover.exists():
         meta["cover"] = cover.name
+
+
+def _from_usdb(opt: ImportOptions, song_id: int, p: Progress):
+    """Options for importing USDB chart `song_id`, its text, and the videos to
+    try: the ones its #VIDEO tag names (what it was timed to), then a search."""
+    creds = usdb.credentials()
+    if creds is None:
+        raise usdb.UsdbError("a USDB chart needs the USDB login in Settings")
+    p.step("download", f"USDB chart #{song_id}")
+    txt = usdb.Client(*creds).get_txt(song_id)
+    artist = opt.artist or usdb.header(txt, "ARTIST") or None
+    title = opt.title or usdb.header(txt, "TITLE") or None
+    urls = [f"https://www.youtube.com/watch?v={v}" for v in usdb.youtube_ids(txt)]
+    if not urls:
+        p.info("the chart names no video; searching YouTube for it")
+        found = youtube.search_url(f"{artist or ''} {title or ''}".strip())
+        if found is None:
+            raise RuntimeError(f"no video found for USDB chart #{song_id}")
+        urls = [found]
+    else:
+        # A video named by the chart may be gone: a search is the fallback.
+        query = f"{artist or ''} {title or ''}".strip()
+        if query:
+            urls.append(f"ytsearch:{query}")
+    opt = replace(opt, usdb=True, usdb_id=song_id, artist=artist, title=title)
+    return opt, txt, urls
 
 
 def _usdb_chart(opt: ImportOptions, artist: str, title: str, cache: Path, p: Progress,

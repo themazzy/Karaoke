@@ -497,3 +497,67 @@ def test_same_video_under_another_url_is_the_same_source():
     # Caches written before the video key was recorded.
     assert pipeline._same_source({"url": "https://youtube.com/watch?v=abcdefghijk&pp=1"}, a)
     assert youtube.video_key("https://example.com/song.mp3") is None
+
+
+def test_import_usdb_chart_uses_its_own_video(tmp_path, stub_ml, monkeypatch, capsys):
+    from karaoke_gen import usdb, youtube
+
+    src = tmp_path / "s.wav"
+    _tone(src)
+    txt = ("#TITLE:Song\n#ARTIST:Band\n#VIDEO:v=aaaaaaaaaaa,co=x.jpg\n#BPM:300\n#GAP:1000\n"
+           ": 0 8 60 la\n: 10 8 62 la\nE\n")
+
+    class Client:
+        def __init__(self, user, password):
+            pass
+
+        def get_txt(self, song_id):
+            assert song_id == 77
+            return txt
+
+    tried = []
+
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+        tried.append(url)
+        if "aaaaaaaaaaa" in url:
+            raise RuntimeError("Video unavailable")
+        workdir.mkdir(parents=True, exist_ok=True)
+        media = workdir / "source.wav"
+        shutil.copy(src, media)
+        return youtube.Download(media, {"webpage_url": url, "duration": 8}, {}, set())
+
+    monkeypatch.setenv("USDB_USER", "u")
+    monkeypatch.setenv("USDB_PASSWORD", "p")
+    monkeypatch.setattr(usdb, "Client", Client)
+    monkeypatch.setattr(youtube, "download", fake_download)
+    monkeypatch.setattr(youtube, "search_url",
+                        lambda q: "https://www.youtube.com/watch?v=bbbbbbbbbbb")
+    assert cli.main(["import", "usdb:77", "--out", str(tmp_path / "S"), "--json"]) == 0
+    # The chart's own video first, a search when it is gone.
+    assert tried == ["https://www.youtube.com/watch?v=aaaaaaaaaaa",
+                     "https://www.youtube.com/watch?v=bbbbbbbbbbb"]
+    song = json.loads((tmp_path / "S" / "Band - Song" / "song.json").read_text(encoding="utf-8"))
+    assert song["meta"]["usdb_id"] == 77
+    assert song["meta"]["url"].endswith("bbbbbbbbbbb")
+
+
+def test_usdb_search_command(monkeypatch, capsys):
+    from karaoke_gen import usdb
+
+    class Client:
+        def __init__(self, user, password):
+            pass
+
+        def search(self, artist="", title="", limit=50):
+            return [usdb.UsdbHit(1, "Band", "Song", rating=3, views=5),
+                    usdb.UsdbHit(2, "Band", "Song (Duet)", rating=5)]
+
+    monkeypatch.setenv("USDB_USER", "u")
+    monkeypatch.setenv("USDB_PASSWORD", "p")
+    monkeypatch.setattr(usdb, "Client", Client)
+    assert cli.main(["usdb-search", "Band - Song"]) == 0
+    ev = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert ev["event"] == "usdb_results"
+    assert [h["song_id"] for h in ev["hits"]] == [2, 1]
+    monkeypatch.delenv("USDB_USER")
+    assert cli.main(["usdb-search", "x"]) == 1

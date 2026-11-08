@@ -85,6 +85,17 @@ def _sub_langs(langs: tuple[str, ...]) -> str:
 REGIONS = {"cs": ("cs-CZ",), "en": ("en-US", "en-GB", "en-AU", "en-CA")}
 
 
+def search_url(query: str) -> str | None:
+    """Link to the first YouTube search result for `query`, None if none."""
+    _check_js_runtime()
+    proc = _run(_ytdlp_cmd() + ["--no-playlist", "--no-progress", "--skip-download",
+                                "--print", "id", f"ytsearch1:{query}"])
+    vid = (proc.stdout or "").strip().splitlines()
+    if proc.returncode != 0 or not vid or not re.fullmatch(r"[\w-]{11}", vid[0].strip()):
+        return None
+    return f"https://www.youtube.com/watch?v={vid[0].strip()}"
+
+
 def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
              max_height: int = 1080) -> Download:
     workdir.mkdir(parents=True, exist_ok=True)

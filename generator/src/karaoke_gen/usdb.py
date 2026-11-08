@@ -168,6 +168,31 @@ def youtube_ids(txt: str) -> list[str]:
     return ids
 
 
+def header(txt: str, key: str) -> str:
+    """A chart header value (#ARTIST, #TITLE, ...), "" when missing."""
+    m = re.search(rf"^#{re.escape(key)}:(.*)$", txt, re.M | re.I)
+    return m.group(1).strip() if m else ""
+
+
+def search_text(client: Client, query: str, limit: int = 40) -> list[UsdbHit]:
+    """Charts for what someone typed: "artist - title", or words of either.
+    Best rated first."""
+    q = " ".join(query.split())
+    if not q:
+        return []
+    tries = []
+    if " - " in q:
+        a, t = q.split(" - ", 1)
+        tries.append((a.strip(), t.strip()))
+    tries += [("", q), (q, "")]
+    seen: dict[int, UsdbHit] = {}
+    for a, t in tries:
+        for h in client.search(a, t, limit):
+            seen.setdefault(h.song_id, h)
+    hits = sorted(seen.values(), key=lambda h: (h.rating, h.views), reverse=True)
+    return hits[:limit]
+
+
 # --- Matching a search result to the song being imported ---------------------
 
 # Bracketed video-title noise. "(Live ...)" is kept: a live version is timed differently.

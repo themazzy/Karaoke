@@ -31,6 +31,9 @@ folders, the uv command, the microphone and its delay in **Settings**.
 - Songs marked **USDB** use a hand-made chart from usdb.animux.de. Enter your free USDB
   login in Settings → General (it is stored only on this PC); without it, songs are
   charted automatically.
+- **Find a song by name**: type e.g. `Katy Perry - E.T.` in the import box and press
+  Find / Import. Pick a chart from the USDB results; the game downloads the YouTube video
+  that chart was timed to, so the lyrics fit from the start. Links and files still work.
 - Lyrics fill with colour smoothly through each syllable as it is sung.
 - An arrow per singer always shows the pitch you sing (dimmed at your last note
   while you are quiet), on top of the trail of your voice.

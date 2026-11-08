@@ -65,6 +65,10 @@ align and chart steps are skipped. The chart is shifted to fit the imported reco
 matching its notes against the sung pitch (up to ±15 s). `--usdb-id N` picks a chart,
 `--no-usdb` turns the lookup off; `--offline`, `--lyrics` and a sidecar lyrics file skip it too.
 
+`karaoke-gen usdb-search "artist - title"` prints the matching charts as one JSON line.
+`karaoke-gen import usdb:<id>` imports a chart with the video its `#VIDEO` tag names (the
+recording it was timed to), falling back to a YouTube search for artist and title.
+
 ## When something fails
 
 1. Run `karaoke-gen doctor`. It checks Python packages, PyTorch and CUDA, your GPU and driver,

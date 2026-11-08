@@ -1,6 +1,7 @@
 extends Control
-## Song list plus import: paste a YouTube link (or pick / drop a file), press
-## Import, watch the progress, then sing the new song straight away.
+## Song list plus import: type a song name to pick a hand-made USDB chart (its
+## own video is downloaded), or paste a YouTube link, or pick / drop a file.
+## Watch the progress, then sing the new song straight away.
 
 const Main := preload("res://scripts/ui/main.gd")
 const SettingsDialog := preload("res://scripts/ui/settings_dialog.gd")
@@ -32,6 +33,9 @@ var _mic_meters: Array = []
 var _empty: Label
 var _settings: AcceptDialog
 var _file_dialog: FileDialog
+var _picker: ConfirmationDialog
+var _hits_list: ItemList
+var _hits: Array = []
 
 
 func _ready() -> void:
@@ -57,17 +61,17 @@ func _ready() -> void:
 	col.add_child(panel)
 	var imp := VBoxContainer.new()
 	panel.add_child(imp)
-	imp.add_child(Main.big_label("Add a song: paste a YouTube link, or pick or drop a file", 26, Main.MUTED))
+	imp.add_child(Main.big_label("Add a song: type its name to find a hand-made chart, or paste a YouTube link, or pick a file", 26, Main.MUTED))
 	var row := HBoxContainer.new()
 	imp.add_child(row)
 	_link = LineEdit.new()
-	_link.placeholder_text = "https://www.youtube.com/watch?v=…"
+	_link.placeholder_text = "Song name, e.g. Katy Perry - E.T., or a YouTube link"
 	_link.size_flags_horizontal = SIZE_EXPAND_FILL
 	_link.clear_button_enabled = true
 	_link.text_submitted.connect(func(_t): _start_import())
 	row.add_child(_link)
 	row.add_child(_button("File…", _browse))
-	_import_btn = _button("Import", _start_import)
+	_import_btn = _button("Find / Import", _start_import)
 	_import_btn.add_theme_color_override("font_color", Main.ACCENT)
 	row.add_child(_import_btn)
 	_cancel_btn = _button("Cancel", _cancel_import)
@@ -159,6 +163,17 @@ func _ready() -> void:
 	_file_dialog.file_selected.connect(func(p): _link.text = p)
 	add_child(_file_dialog)
 
+	_picker = ConfirmationDialog.new()
+	_picker.title = "Pick a chart from USDB"
+	_picker.ok_button_text = "Import"
+	_hits_list = ItemList.new()
+	_hits_list.custom_minimum_size = Vector2(1100, 600)
+	_hits_list.add_theme_font_size_override("font_size", 26)
+	_hits_list.item_activated.connect(func(_i): _picker.hide(); _import_hit())
+	_picker.add_child(_hits_list)
+	_picker.confirmed.connect(_import_hit)
+	add_child(_picker)
+
 	_settings = SettingsDialog.new()
 	_settings.mic = app.mic
 	_settings.saved.connect(func():
@@ -172,6 +187,7 @@ func _ready() -> void:
 	imp_node.message.connect(_on_message)
 	imp_node.finished.connect(_on_finished)
 	imp_node.failed.connect(_on_failed)
+	imp_node.search_done.connect(_on_search_done)
 	get_window().files_dropped.connect(_on_files_dropped)
 	if imp_node.running:
 		_set_importing(true)
@@ -354,8 +370,48 @@ func _open_settings() -> void:
 func _start_import() -> void:
 	var src := _link.text.strip_edges()
 	if src == "":
-		_status.text = "Paste a YouTube link or pick a file first."
+		_status.text = "Type a song name, paste a YouTube link or pick a file first."
 		return
+	if not Importer.is_source(src):
+		if app.importer.search(src) == OK:
+			_import_btn.disabled = true
+			_status.text = "Searching USDB for \"%s\"…" % src
+		return
+	_run_import(src)
+
+
+func _on_search_done(query: String, hits: Array, error: String) -> void:
+	_import_btn.disabled = app.importer.running
+	if error != "":
+		_status.text = error
+		return
+	if hits.is_empty():
+		_status.text = "No chart for \"%s\" on USDB. Paste a YouTube link to generate one." % query
+		return
+	_status.text = "%d chart(s) found: pick one." % hits.size()
+	show_hits(hits)
+
+
+func show_hits(hits: Array) -> void:
+	_hits = hits
+	_hits_list.clear()
+	for h in hits:
+		_hits_list.add_item(Importer.hit_label(h))
+	_hits_list.select(0)
+	_picker.popup_centered()
+	_hits_list.grab_focus()
+
+
+func _import_hit() -> void:
+	var sel := _hits_list.get_selected_items()
+	if sel.is_empty():
+		return
+	var h: Dictionary = _hits[sel[0]]
+	_link.text = "%s - %s" % [h.get("artist", ""), h.get("title", "")]
+	_run_import("usdb:%d" % int(h.song_id))
+
+
+func _run_import(src: String) -> void:
 	_log.text = ""
 	var err: Error = app.importer.start(src)
 	if err == OK:

@@ -8,6 +8,9 @@ signal progress(index: int, total: int, step: String, message: String, cached: b
 signal message(level: String, text: String)
 signal finished(song_dir: String)
 signal failed(text: String, log_path: String)
+## USDB search results: hits are {song_id, artist, title, language, golden,
+## rating, views}; error is "" on success.
+signal search_done(query: String, hits: Array, error: String)
 
 var running := false
 ## Last progress shown, so a screen opened mid-import can catch up.
@@ -19,6 +22,8 @@ var _err_thread: Thread
 var _stderr_tail: PackedStringArray = []
 var _ended := false
 var _mutex := Mutex.new()
+var _search_thread: Thread
+var searching := false
 
 
 static func command_for(source: String) -> Array:
@@ -49,9 +54,7 @@ func start(source: String) -> Error:
 	OS.set_environment("PYTHONIOENCODING", "utf-8")
 	OS.set_environment("PYTHONUTF8", "1")
 	OS.set_environment("PYTHONUNBUFFERED", "1")
-	var with_usdb: bool = Settings.use_usdb and Settings.usdb_user != ""
-	OS.set_environment("USDB_USER", Settings.usdb_user if with_usdb else "")
-	OS.set_environment("USDB_PASSWORD", Settings.usdb_password if with_usdb else "")
+	_set_usdb_env()
 	var info := OS.execute_with_pipe(cmd[0], cmd[1], true)
 	if info.is_empty():
 		failed.emit("Could not start '%s'. Is uv installed and on PATH? (Settings → uv command)" % cmd[0], "")
@@ -97,9 +100,91 @@ static func _children(pid: int) -> PackedInt32Array:
 	return found
 
 
+static func _set_usdb_env() -> void:
+	var with_usdb: bool = Settings.use_usdb and Settings.usdb_user != ""
+	OS.set_environment("USDB_USER", Settings.usdb_user if with_usdb else "")
+	OS.set_environment("USDB_PASSWORD", Settings.usdb_password if with_usdb else "")
+
+
+static func is_source(text: String) -> bool:
+	## A link, a USDB chart ("usdb:123") or an existing file: imported as is.
+	## Anything else is a song name to search on USDB.
+	text = text.strip_edges()
+	return text.begins_with("http://") or text.begins_with("https://") \
+			or text.begins_with("usdb:") or FileAccess.file_exists(text)
+
+
+static func search_command(query: String) -> Array:
+	return [Settings.uv_command, ["run", "--project", Settings.generator_dir, "karaoke-gen",
+			"usdb-search", query]]
+
+
+static func parse_search(output: String) -> Dictionary:
+	## The generator's usdb-search output -> {hits: Array, error: String}.
+	for line in output.split("\n"):
+		var ev := parse_event(line)
+		if ev.is_empty():
+			continue
+		if ev.event == "usdb_results":
+			return {"hits": ev.get("hits", []), "error": ""}
+		if ev.event == "error":
+			return {"hits": [], "error": str(ev.get("message", "USDB search failed"))}
+	return {"hits": [], "error": "USDB search gave no answer (see Settings → generator)"}
+
+
+static func hit_label(h: Dictionary) -> String:
+	var stars := "★".repeat(int(round(float(h.get("rating", 0)))))
+	var bits := ["%s - %s" % [h.get("artist", "?"), h.get("title", "?")]]
+	if str(h.get("language", "")) != "":
+		bits.append(str(h.language))
+	if stars != "":
+		bits.append(stars)
+	return "   ".join(bits)
+
+
+func search(query: String) -> Error:
+	## Runs `karaoke-gen usdb-search` off the main thread; ends in search_done.
+	if searching:
+		return ERR_BUSY
+	if not Settings.use_usdb or Settings.usdb_user == "":
+		search_done.emit(query, [], "Enter your USDB login in Settings to search songs by name")
+		return OK
+	_join_search()
+	_set_usdb_env()
+	OS.set_environment("PYTHONIOENCODING", "utf-8")
+	OS.set_environment("PYTHONUTF8", "1")
+	searching = true
+	_search_thread = Thread.new()
+	_search_thread.start(_run_search.bind(query, search_command(query)))
+	return OK
+
+
+func _run_search(query: String, cmd: Array) -> void:
+	var out := []
+	var code := OS.execute(cmd[0], cmd[1], out, true)
+	var res := parse_search("\n".join(out))
+	if code == -1:
+		res = {"hits": [], "error": "Could not start '%s' (Settings → uv command)" % cmd[0]}
+	call_deferred("_search_finished", query, res)
+
+
+func _search_finished(query: String, res: Dictionary) -> void:
+	_join_search()
+	searching = false
+	search_done.emit(query, res.hits, res.error)
+
+
+func _join_search() -> void:
+	if _search_thread and _search_thread.is_started() and not _search_thread.is_alive():
+		_search_thread.wait_to_finish()
+		_search_thread = null
+
+
 func _exit_tree() -> void:
 	cancel()
 	_join()
+	if _search_thread and _search_thread.is_started():
+		_search_thread.wait_to_finish()
 
 
 func _join() -> void:

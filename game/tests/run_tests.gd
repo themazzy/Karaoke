@@ -218,14 +218,19 @@ func test_app_smoke() -> void:
 	var sing = main.screen
 	# The fixture is 2 s long, plus a 1 s lead-in.
 	var saw_line := false
+	var last_scored := NAN
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 8000 and main.screen == sing:
 		await get_tree().process_frame
+		if is_instance_valid(sing):
+			last_scored = sing.scorer._last_t
 		if is_instance_valid(sing) and sing._started and not sing._ended and sing._music:
 			var pos: float = sing._music.get_playback_position()
 			if pos > 0.5 and pos < 1.5:
 				saw_line = saw_line or sing._line >= 0
 	check(saw_line, "a line is on screen while playing")
+	# Scoring trails the music by the mic delay; it must still reach the end of the 2 s audio.
+	check(last_scored >= 1990.0, "scoring runs to the end of the audio (%.0f ms)" % last_scored)
 	var reached: bool = main.screen != sing and main.screen.get_script().resource_path.ends_with("results_screen.gd")
 	check(reached, "the song ends on the results screen")
 	if reached:

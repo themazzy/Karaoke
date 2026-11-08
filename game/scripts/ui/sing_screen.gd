@@ -30,6 +30,7 @@ var _ended := false
 var _last_audio_ms := 0.0
 var _video_check := 0.0
 var _hint_left := 0.0
+var _tail_ms := -1.0  # scoring time left after the audio has ended
 
 
 func _ready() -> void:
@@ -195,11 +196,18 @@ func _process(delta: float) -> void:
 			_hint.text = ""
 	if not _started or _paused or _ended:
 		return
-	if not _music.playing:
-		_finish()
-		return
-	var chart_t := audio_ms() - song.offset_ms
 	var mic: MicInput = app.mic
+	if not _music.playing:
+		# The scoring clock trails the music by the mic delay; keep it running
+		# past the end of the audio so a final note sung to the end still counts.
+		if _tail_ms < 0.0:
+			_tail_ms = Settings.mic_latency_ms + mic.window_ms * 0.5 + 50.0
+		_tail_ms -= delta * 1000.0
+		_last_audio_ms += delta * 1000.0
+		if _tail_ms <= 0.0:
+			_finish()
+			return
+	var chart_t := audio_ms() - song.offset_ms
 	var score_t: float = chart_t - Settings.mic_latency_ms - mic.window_ms * 0.5
 	scorer.feed(score_t, mic.midi)
 	_update_line(chart_t)

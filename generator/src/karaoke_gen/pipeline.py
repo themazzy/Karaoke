@@ -243,7 +243,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
         "whisperx" if _installed("whisperx") else "voicing")
     # Version of the WhisperX path: 2 finds where each line is sung first.
     if wanted == "whisperx":
-        wanted = "whisperx-anchored"
+        wanted = "whisperx-anchored-2"
     fit_file = cache / "lyrics_fit.json"
     timed = (_load_alignment(align_file, lyrics_key, wanted)
              if cached("align", align_file) else None)
@@ -273,7 +273,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
                 timed = align.align_whisperx(str(vocals_wav), choice.lines, lang, _device(opt),
                                              int(duration_s * 1000), curve=curve,
                                              windows=windows)
-                method = "whisperx-anchored"
+                method = wanted
             except ImportError:
                 if opt.aligner == "whisperx":
                     raise
@@ -688,7 +688,16 @@ def _anchor_lyrics(cache: Path, vocals_wav: Path, choice, lang: str, duration_ms
         asr = {"language": lang, "words": words,
                "lines": [x.__dict__ for x in lines]}
         asr_file.write_text(json.dumps(asr, ensure_ascii=False), encoding="utf-8")
-    words = [anchor.AsrWord(w["text"], int(w["start_ms"]), int(w["end_ms"])) for w in asr["words"]]
+    # Lyrics partly in another language (Korean verses): listen for that too.
+    extra = asr.setdefault("extra", {})
+    for other in anchor.other_languages(choice.lines, lang):
+        if other not in extra:
+            p.info(f"some lines are in another language ({other}); listening for those too")
+            extra[other], _, _ = align.transcribe_words(str(vocals_wav), other, _device(opt))
+            asr_file.write_text(json.dumps(asr, ensure_ascii=False), encoding="utf-8")
+    heard = [w for ws in [asr["words"], *extra.values()] for w in ws]
+    heard.sort(key=lambda w: (w["start_ms"], w["end_ms"]))
+    words = [anchor.AsrWord(w["text"], int(w["start_ms"]), int(w["end_ms"])) for w in heard]
     if not words:
         p.warn("no words heard in the vocals; keeping the lyrics' own timing")
         return None, choice, {}

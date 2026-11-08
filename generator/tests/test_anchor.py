@@ -75,3 +75,25 @@ def test_wrong_lyrics_have_low_confidence():
     asr = _asr(["one two three four", "five six seven eight"], 1000)
     w = line_windows(lines, asr, 60000)
     assert w.confidence < 0.25
+
+
+def test_line_split_over_two_repeats_keeps_one():
+    lines = [LyricLine(t) for t in LINES]
+    # Line 2's first half is heard at 10 s, the rest only 40 s later: the
+    # window must not swallow the 30 s in between.
+    asr = _asr([LINES[0]], 1000)
+    asr += [AsrWord("india", 10000, 10300), AsrWord("juliet", 10400, 10700)]
+    asr += [AsrWord("kilo", 50000, 50300), AsrWord("lima", 50400, 50700)]
+    asr += _asr([LINES[3]], 52000)
+    w = line_windows(lines, asr, 90000)
+    a, b = w.windows[2]
+    assert b - a < 8000, w.windows[2]
+
+
+def test_other_languages_by_script():
+    from karaoke_gen.anchor import other_languages
+
+    lines = [LyricLine("alpha bravo")] * 10 + [LyricLine("가나다 라마")] * 3
+    assert other_languages(lines, "en") == ["ko"]
+    assert other_languages(lines, "ko") == []
+    assert other_languages([LyricLine("alpha")] * 10, "en") == []

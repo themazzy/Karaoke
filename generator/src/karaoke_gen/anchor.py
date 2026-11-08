@@ -46,6 +46,27 @@ def line_words(text: str) -> list[str]:
     return [n for n in (norm_word(m.group(0)) for m in _WORD.finditer(text)) if n]
 
 
+_SCRIPTS = (  # script of a lyric line -> the language to also listen for
+    ("ko", re.compile(r"[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]")),
+    ("ja", re.compile(r"[\u3040-\u30ff]")),
+    ("zh", re.compile(r"[\u4e00-\u9fff]")),
+)
+
+
+def other_languages(lines: Sequence[LyricLine], lang: str) -> list[str]:
+    """Languages besides `lang` that the lyrics are partly written in (Korean
+    verses in an English song, say), judged by their script. A transcription
+    in one language hears nothing of the others."""
+    out = []
+    taken: set[int] = set()
+    for code, rx in _SCRIPTS:
+        hits = {i for i, x in enumerate(lines) if i not in taken and rx.search(x.text)}
+        taken |= hits
+        if code != lang and hits and len(hits) >= max(2, len(lines) // 20):
+            out.append(code)
+    return out
+
+
 def similar(a: str, b: str) -> bool:
     if a == b:
         return True
@@ -103,6 +124,7 @@ def line_windows(lines: Sequence[LyricLine], asr: Sequence[AsrWord], duration_ms
     for ws in words:
         idx = [(wi, match[k + wi]) for wi in range(len(ws)) if match[k + wi] is not None]
         k += len(ws)
+        idx = _densest(idx, asr, len(ws), per_word_ms)
         # A single short matched word ("oh", "I") is not evidence enough.
         strong = len(idx) >= 2 or (len(idx) == 1 and len(ws) <= 2 and len(ws[idx[0][0]]) >= 3)
         if idx and strong:
@@ -134,6 +156,21 @@ def line_windows(lines: Sequence[LyricLine], asr: Sequence[AsrWord], duration_ms
     return Windows(windows, conf, len(anchored))
 
 
+def _densest(idx, asr, n_words, per_word_ms):
+    """A line's matched words that belong together in time. Words of one line
+    matched across two chorus repeats would stretch its window over both and
+    squeeze out the lines in between, so only the biggest cluster is kept."""
+    if len(idx) < 2:
+        return idx
+    max_gap = max(3000, n_words * per_word_ms)
+    groups = [[idx[0]]]
+    for a, b in zip(idx, idx[1:], strict=False):
+        if asr[b[1]].start_ms - asr[a[1]].end_ms > max_gap:
+            groups.append([])
+        groups[-1].append(b)
+    return max(groups, key=len)  # the first of equal ones
+
+
 def _fill_gaps(lines, words, windows, anchored, duration_ms, per_word_ms) -> None:
     """Windows for unmatched lines, between their matched neighbours."""
     if not anchored:
@@ -151,7 +188,7 @@ def _fill_gaps(lines, words, windows, anchored, duration_ms, per_word_ms) -> Non
         nxt = j if j < n else None
         lo = windows[prev][1] if prev is not None else 0
         hi = windows[nxt][0] if nxt is not None else duration_ms
-        need = sum(max(1, len(words[x])) for x in range(i, j)) * per_word_ms * 0.6
+        need = sum(max(1, len(words[x])) for x in range(i, j)) * per_word_ms * 0.5
         if hi - lo < need:
             i = j  # no room: these lines are not sung in this recording
             continue

@@ -124,7 +124,7 @@ def _cmd_convert(args, argv: list[str]) -> int:
     out = Path(args.out) if args.out else src.with_name("song.json")
     song.save(out)
     problems = song.validate()
-    print(json.dumps({"out": str(out), "problems": problems[:20]}, ensure_ascii=False))
+    print(json.dumps({"out": str(out), "problems": problems[:20]}, ensure_ascii=True))
     return 0
 
 
@@ -204,7 +204,9 @@ def _cmd_usdb_search(args, argv) -> int:
     from . import usdb
 
     def say(**data) -> None:
-        print(json.dumps(data, ensure_ascii=False), flush=True)
+        # ASCII with \u escapes: the game reads this pipe in the Windows code
+        # page, which would garble any non-ASCII character such as ’ or ö.
+        print(json.dumps(data, ensure_ascii=True), flush=True)
 
     creds = usdb.credentials()
     if creds is None:

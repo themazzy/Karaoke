@@ -71,8 +71,7 @@ class Client:
         req = urllib.request.Request(url, data=body, headers={
             "Content-Type": "application/x-www-form-urlencoded"})
         with self._opener.open(req, timeout=self.timeout) as r:
-            charset = r.headers.get_content_charset() or "utf-8"
-            return r.read().decode(charset, errors="replace")
+            return decode_page(r.read(), r.headers.get_content_charset())
 
     def login(self) -> None:
         page = self._post({}, {"user": self.user, "pass": self._password, "login": "Login"})
@@ -108,7 +107,43 @@ _TAG = re.compile(r"<[^>]+>")
 
 
 def _text(cell: str) -> str:
-    return html.unescape(_TAG.sub("", cell)).strip()
+    return fix_mojibake(html.unescape(_TAG.sub("", cell)).strip())
+
+
+# A UTF-8 lead byte seen as Windows-1252 (Â Ã â) followed by a continuation
+# byte seen the same way (\x80-\xbf, or the cp1252 letters those bytes become).
+_MOJIBAKE = re.compile("[ÂÃâ][\u0080-¿ŒœŠšŸ"
+                       "Žžƒˆ˜–-›€™]")
+
+
+def decode_page(raw: bytes, charset: str | None) -> str:
+    """USDB pages mix encodings: some are UTF-8, some Windows-1252 whatever
+    the header says. Strict UTF-8 first, then the stated charset, then
+    Windows-1252, which maps every byte (so an apostrophe never becomes �)."""
+    for enc in ("utf-8", charset, "cp1252"):
+        if not enc:
+            continue
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("latin-1")
+
+
+def fix_mojibake(text: str) -> str:
+    """Repairs UTF-8 text that was decoded as Windows-1252 (e.g. "Donâ€™t").
+
+    Some USDB listings arrive this way. Text without the telltale pairs, or
+    that does not round-trip cleanly, is returned unchanged.
+    """
+    for _ in range(2):  # some titles were garbled twice
+        if not _MOJIBAKE.search(text):
+            break
+        try:
+            text = text.encode("cp1252").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            break
+    return text
 
 
 def parse_list(page: str) -> list[UsdbHit]:
@@ -185,6 +220,9 @@ def search_text(client: Client, query: str, limit: int = 40) -> list[UsdbHit]:
         a, t = q.split(" - ", 1)
         tries.append((a.strip(), t.strip()))
     tries += [("", q), (q, "")]
+    # USDB mostly stores the typographic apostrophe; a typed ' would miss it.
+    tries += [(a.replace("'", "’"), t.replace("'", "’"))
+              for a, t in list(tries) if "'" in a + t]
     seen: dict[int, UsdbHit] = {}
     for a, t in tries:
         for h in client.search(a, t, limit):

@@ -27,7 +27,7 @@ CHANNELS = {"mix": 0, "left": 1, "right": 2}
 
 
 def emit(event: str, **data) -> None:
-    print(json.dumps({"event": event, **data}, ensure_ascii=False), flush=True)
+    print(json.dumps({"event": event, **data}, ensure_ascii=True), flush=True)
 
 
 def packet(stream: int, seq: int, samples: np.ndarray) -> bytes:

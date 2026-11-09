@@ -193,3 +193,31 @@ def test_chart_recording_mismatch_trusts_its_exact_video_and_rap():
         chart, 8.0, (0, 0.1, 0.1), "https://youtu.be/abcdefghijk") is None
     chart.tracks[0].notes()[0].type = "rap"
     assert pipeline._usdb_recording_mismatch(chart, 8.0, (0, 0.0, 0.0), "song.wav") is None
+
+
+def test_fix_mojibake_repairs_windows_1252_garbled_titles():
+    garbled = "Don’t You Want Me".encode("utf-8").decode("cp1252")
+    assert usdb.fix_mojibake(garbled) == "Don’t You Want Me"
+    assert usdb.fix_mojibake("Der KÃ¶nig der LÃ¶wen") == "Der König der Löwen"
+    twice = "Disney’s".encode("utf-8").decode("cp1252").encode("utf-8").decode("cp1252")
+    assert usdb.fix_mojibake(twice) == "Disney’s"
+    for clean in ["Don't Stop Me Now", "Der König der Löwen", "São Paulo", "Ãgua", "Beyoncé"]:
+        assert usdb.fix_mojibake(clean) == clean
+
+
+def test_decode_page_handles_windows_1252_and_utf8():
+    assert usdb.decode_page("Don’t".encode("cp1252"), "utf-8") == "Don’t"
+    assert usdb.decode_page("König".encode("utf-8"), "iso-8859-1") == "König"
+    assert usdb.decode_page(b"\x81\x8d", None)  # undefined cp1252 bytes still decode
+
+
+def test_search_text_also_tries_the_typographic_apostrophe():
+    asked = []
+
+    class FakeClient:
+        def search(self, artist, title, limit):
+            asked.append((artist, title))
+            return []
+
+    usdb.search_text(FakeClient(), "Human League - Don't You Want Me")
+    assert ("Human League", "Don\u2019t You Want Me") in asked

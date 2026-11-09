@@ -31,6 +31,8 @@ Compatibility renderer instead of Forward+.
 
 - Songs show as covers. Arrow keys (or a controller) move between them, Enter
   sings, double-click works too. Search filters by artist and title.
+- Every song is tagged **SOLO** or **DUET**. With 2 singers, a solo song is sung
+  by both at once (each scored); in a duet each can take a part.
 - The panel on the right gets the chosen song ready: singers, the part each one
   sings in a duet, difficulty, a live meter per mic, and **Sing!**
 - **+ Add song** opens the import page; an import keeps running while you go

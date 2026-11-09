@@ -725,6 +725,12 @@ func test_part_choices() -> void:
 	var two: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2)
 	check(two[0].parts == [0, 1] and two[1].parts == [1, 0], "two singers take different parts first")
 	check(two.size() == 4 and two[3].parts == [1, 1], "or both sing one part")
+	var fixtures := LibraryScreen.scan(ProjectSettings.globalize_path(FIXTURES))
+	var duet: SongMap = fixtures.filter(func(s): return s.is_duet())[0]
+	var solo: SongMap = fixtures.filter(func(s): return not s.is_duet())[0]
+	check(LibraryScreen.mode_text(solo, 2).contains("both sing all of it"), "two singers on a solo song sing it together")
+	check(LibraryScreen.mode_text(duet, 2).contains("take a part"), "two singers on a duet can split the parts")
+	check(LibraryScreen.mode_text(solo, 1) == "", "one singer on a solo song needs no explanation")
 
 
 func test_player_settings() -> void:

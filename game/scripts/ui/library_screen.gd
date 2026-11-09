@@ -12,7 +12,7 @@ const SettingsDialog := preload("res://scripts/ui/settings_dialog.gd")
 const MEDIA_FILTERS := ["*.mp3, *.flac, *.wav, *.ogg, *.m4a, *.opus, *.mp4, *.mkv, *.webm ; Audio or video"]
 const CARD_SIZE := Vector2(300, 292)
 const COVER_SIZE := Vector2(276, 155)
-const READY_COVER := Vector2(556, 313)
+const READY_COVER := Vector2(556, 220)
 
 var app  # main.gd
 ## Song folder to select once the list is loaded (after an import or a song).
@@ -32,6 +32,7 @@ var _ready_title: Label
 var _ready_artist: Label
 var _ready_chips: HBoxContainer
 var _ready_error: Label
+var _ready_mode: Label
 var _sing_btn: Button
 var _difficulty: OptionButton
 var _part: OptionButton
@@ -242,6 +243,12 @@ func _build_ready_panel(body: HBoxContainer) -> void:
 	_ready_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ready_error.custom_minimum_size.x = 300
 	box.add_child(_ready_error)
+	_ready_mode = Label.new()
+	_ready_mode.add_theme_color_override("font_color", Main.MUTED)
+	_ready_mode.add_theme_font_size_override("font_size", 22)
+	_ready_mode.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ready_mode.custom_minimum_size.x = 300
+	box.add_child(_ready_mode)
 
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -603,7 +610,9 @@ func _add_chips(box: HBoxContainer, song: SongMap, compact: bool) -> void:
 		box.add_child(Main.chip("CAN'T PLAY", Main.GOLD))
 		return
 	if song.is_duet():
-		box.add_child(Main.chip("DUET", Main.ACCENT))
+		box.add_child(Main.chip("DUET" if compact else "DUET · %d PARTS" % song.parts.size(), Main.ACCENT))
+	else:
+		box.add_child(Main.chip("SOLO", Main.MUTED))
 	if song.lyrics_source.begins_with("usdb:"):
 		box.add_child(Main.chip("USDB" if compact else "USDB CHART", Main.ACCENT_2))
 	var best := Scores.best(song.dir)
@@ -674,6 +683,21 @@ func _update_buttons() -> void:
 		for c in _part_choices:
 			_part.add_item(c.label)
 		_part.select(clampi(keep, 0, _part_choices.size() - 1) if keep >= 0 else 0)
+	_ready_mode.text = mode_text(s, Settings.player_count)
+	_ready_mode.visible = _ready_mode.text != ""
+
+
+static func mode_text(s: SongMap, players: int) -> String:
+	## How the chosen song is sung with this many singers.
+	if s == null or not s.is_valid():
+		return ""
+	if s.is_duet():
+		if players == 1:
+			return "Duet: choose which part you sing."
+		return "Duet: each of you can take a part, or you both sing one. Choose in Sing as."
+	if players == 2:
+		return "Solo song: you both sing all of it at once, each with your own score."
+	return ""
 
 
 static func part_choices(names: Array, players: int) -> Array:

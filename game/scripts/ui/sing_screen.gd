@@ -12,6 +12,9 @@ const PLAYER_COLORS := [Color("#7df9c8"), Color("#ff9f43")]
 const LEAD_IN_S := 1.0
 const TRAIL_KEEP_MS := 15000.0
 const GUIDE_REPEAT_MS := 120
+## Left / Right skip this far; holding the key repeats every SEEK_REPEAT_MS.
+const SKIP_S := 5.0
+const SEEK_REPEAT_MS := 250
 ## How long the pointer stays lit after the last detected pitch.
 const POINTER_HOLD_MS := 250
 
@@ -46,6 +49,9 @@ var _video_started := false
 var _hint_left := 0.0
 var _tail_ms := -1.0  # scoring time left after the audio has ended
 var _guide_repeat_at_ms := 0
+var _seek_repeat_at_ms := 0
+## True once the singer skipped: the run is practice and sets no best score.
+var skipped := false
 
 
 func _ready() -> void:
@@ -123,7 +129,7 @@ func _ready() -> void:
 		_guide = _player(vocals)
 		_set_guide(Settings.guide_vocal)
 	if _hint_left <= 0.0:
-		_show_hint("Esc pause   ·   V original vocals   ·   ↑ / ↓ volume (also - / +)", 5.0)
+		_show_hint("Esc pause   ·   ← / → skip 5 s   ·   V original vocals   ·   ↑ / ↓ their volume", 5.0)
 	get_tree().create_timer(LEAD_IN_S).timeout.connect(_start)
 
 
@@ -445,6 +451,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			change_guide_volume(5 if up else -5)
 			_guide_repeat_at_ms = now + GUIDE_REPEAT_MS
 		get_viewport().set_input_as_handled()
+	elif (event.is_action_pressed("ui_left", true) or event.is_action_pressed("ui_right", true)) \
+			and _started and not _paused and not _ended:
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused is LineEdit or focused is TextEdit:
+			return
+		var now := Time.get_ticks_msec()
+		if not event.is_echo() or now >= _seek_repeat_at_ms:
+			skip(SKIP_S if event.is_action("ui_right") else -SKIP_S)
+			_seek_repeat_at_ms = now + SEEK_REPEAT_MS
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_toggle_guide") and not _paused:
 		_set_guide(not Settings.guide_vocal, true)
 		get_viewport().set_input_as_handled()
@@ -452,6 +468,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			and _scoring_complete():
 		_finish()
 		get_viewport().set_input_as_handled()
+
+
+func skip(seconds: float) -> void:
+	## Jumps the music, original vocals, video, lyrics and notes together.
+	## Notes from the new position on can be sung (and scored) again.
+	if _music == null or not _music.playing:
+		return
+	var length := _music.stream.get_length()
+	var pos := clampf(audio_ms() / 1000.0 + seconds, 0.0, maxf(0.0, length - 1.0))
+	_music.seek(pos)
+	if _guide and _guide.playing:
+		_guide.seek(pos)
+	_last_audio_ms = pos * 1000.0
+	skipped = true
+	_all_done = false
+	var chart_t := _last_audio_ms - song.offset_ms
+	for p in players:
+		var t: float = chart_t - Settings.player_delay(p.voice) - app.mic.window_ms * 0.5
+		p.scorer.rewind(t)
+		p.trail.clear()
+		p.pointer.now = NAN
+	for lane in lanes:
+		lane.hint = 0
+		_update_line(lane, chart_t)
+	if _video:
+		_sync_video(true)
+	var m := int(pos) / 60
+	_show_hint("%s  %d:%02d" % ["⏩" if seconds > 0.0 else "⏪", m, int(pos) % 60], 1.5)
 
 
 func _show_hint(text: String, seconds: float) -> void:
@@ -487,5 +531,6 @@ func _finish() -> void:
 		sum["name"] = p.name
 		sum["color"] = p.color
 		sum["part_name"] = p.get("part_name", "")
+		sum["skipped"] = skipped
 		results.append(sum)
 	app.show_results(song, results, parts)

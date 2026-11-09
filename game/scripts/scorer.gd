@@ -103,6 +103,26 @@ func feed(t_ms: float, sung_midi: float) -> void:
 		i += 1
 
 
+func rewind(t_ms: float) -> void:
+	## The song jumped (skipping back or forward) to t_ms. Notes that end
+	## after t_ms are cleared and can be sung again, so nothing counts twice;
+	## the next feed() starts fresh from the new position.
+	for i in flat.size():
+		var n: Dictionary = flat[i].note
+		if n.t + n.d <= t_ms:
+			continue
+		var st: Dictionary = state[i]
+		if st.hit_ms > 0.0 and flat[i].weight > 0.0:
+			_points -= NOTE_POINTS * flat[i].weight / _total_weight * st.hit_ms / n.d
+			_line_hit_ms[flat[i].line] -= st.hit_ms
+		st.hit_ms = 0.0
+		st.total_ms = 0.0
+		st.runs = []
+	_points = maxf(0.0, _points)
+	_cursor = 0
+	_last_t = NAN
+
+
 func _is_hit(n: Dictionary, sung_midi: float) -> bool:
 	if not is_finite(sung_midi):
 		return false

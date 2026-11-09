@@ -30,7 +30,7 @@ func _run() -> void:
 		if FileAccess.file_exists(f):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	for t in [test_pitch_detector, test_mic_input, test_noise_gate, test_bleed_lag, test_bleed_subtract,
-			test_bleed_pipeline, test_scorer_perfect, test_scorer_silent_and_wrong,
+			test_bleed_pipeline, test_scorer_perfect, test_scorer_rewind, test_scorer_silent_and_wrong,
 			test_scorer_octave_and_types, test_song_map, test_parse_event, test_scores,
 			test_library_scan, test_two_mics, test_delay_measure, test_calibration_helpers,
 			test_part_choices, test_player_settings, test_external_mic, test_usdb_search,
@@ -275,6 +275,21 @@ func test_scorer_perfect() -> void:
 	s2.setup(lines, 1)
 	_sing(s2, lines, func(t): return _pitch_at(lines, t))
 	check(s2.score(950.0) < s2.score(), "line bonus only counts once the line ends")
+
+
+func test_scorer_rewind() -> void:
+	var lines := chart()
+	var s := Scorer.new()
+	s.setup(lines, 1)
+	_sing(s, lines, func(t): return _pitch_at(lines, t))
+	var full := s.score()
+	s.rewind(0.0)
+	check(s.score() == 0, "skipping back to the start clears the score (%d)" % s.score())
+	check(s.note_state(0, 0).runs.is_empty(), "skipping back clears the hit marks")
+	_sing(s, lines, func(t): return _pitch_at(lines, t))
+	check(s.score() == full, "singing again after a skip back does not count twice (%d of %d)" % [s.score(), full])
+	s.rewind(lines[1].start_ms)
+	check(s.score() > 0 and s.score() < full, "skipping back mid-song keeps the earlier lines")
 
 
 func test_scorer_silent_and_wrong() -> void:
@@ -874,6 +889,11 @@ func test_singing_timing() -> void:
 	check(not sing._scoring_complete(), "results wait for the slower singer's final syllable")
 	sing._last_audio_ms += 1000.0
 	check(sing._scoring_complete(), "results are available after both scoring clocks finish")
+	sing._ended = false
+	sing._last_audio_ms = 1500.0
+	sing.skip(-5.0)
+	check(sing.skipped and is_equal_approx(sing._last_audio_ms, 0.0) and sing.players[0].trail.is_empty(),
+			"Left skips back, clamped to the start, and clears the voice trail")
 	main.queue_free()
 	await get_tree().process_frame
 	settings.player_count = old_count

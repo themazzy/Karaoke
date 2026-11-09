@@ -48,6 +48,9 @@ Compatibility renderer instead of Forward+.
 - Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
 - Gold notes are worth double, grey notes are freestyle (not scored),
   purple rap notes only need a voice.
+- **← / →** skip back or forward 5 s (hold to keep skipping). Notes you skip
+  back over can be sung again; a run with skips is practice and does not set a
+  best score.
 - **Esc** pauses (resume, restart, original vocals, back). **V** turns the original
   singer's voice on or off (the separated vocal track, mixed under the music);
   **↑ / ↓** raise/lower its volume; **- / +** also work. A brief message shows

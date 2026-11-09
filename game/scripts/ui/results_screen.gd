@@ -17,7 +17,9 @@ func _ready() -> void:
 	var top := 0
 	for r in results:
 		top = maxi(top, int(r.get("score", 0)))
-	var new_best := Scores.record(song.dir, top)
+	# A run with skips is practice: it does not set a best score.
+	var practice := results.any(func(r): return r.get("skipped", false))
+	var new_best := false if practice else Scores.record(song.dir, top)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(center)
@@ -50,14 +52,17 @@ func _ready() -> void:
 		_centered(c, Main.big_label(rating, 52 if solo else 40, Main.ACCENT))
 		_centered(c, Main.big_label("Notes hit: %d of %d" % [r.get("notes_hit", 0), r.get("notes", 0)], 30))
 		_centered(c, Main.big_label("Golden notes: %d of %d" % [r.get("golden_hit", 0), r.get("golden", 0)], 30))
-	_centered(box, Main.big_label("New best!" if new_best else "Best: %d" % Scores.best(song.dir), 30,
-			Main.GOLD if new_best else Main.MUTED))
+	var best_text := "New best!" if new_best else "Best: %d" % Scores.best(song.dir)
+	if practice:
+		best_text = "Practice run (you skipped): best score unchanged"
+	_centered(box, Main.big_label(best_text, 30, Main.GOLD if new_best else Main.MUTED))
 	_centered(box, Main.big_label("Difficulty: %s" % Settings.DIFFICULTIES[Settings.difficulty], 26, Main.MUTED))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(row)
 	var again := Button.new()
 	again.text = "Sing again"
+	again.theme_type_variation = "Primary"
 	again.pressed.connect(func(): app.show_sing(SongMap.load_dir(song.dir), parts))
 	row.add_child(again)
 	var back := Button.new()

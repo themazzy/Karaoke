@@ -307,10 +307,20 @@ func test_scorer_silent_and_wrong() -> void:
 	check(s.summary().rating == "Warming up", "silent rating")
 	var w := Scorer.new()
 	w.setup(lines, 0)
+	w.slack_ms = 0.0  # tolerance only; the timing slack has its own test
 	_sing(w, lines, func(t): return _pitch_at(lines, t) + 3.0)
 	# Rap notes only need a voice, so a wrong pitch still earns the rap share.
 	var rap_only := 9000.0 * 300.0 / (300.0 + 2.0 * 400.0 + 300.0)
 	check(absf(w.score() - rap_only - 500.0) < 3.0, "3 semitones off on easy only scores the rap note (%d)" % w.score())
+	# A singer 150 ms late is still on the previous note's pitch at each note's start.
+	var late := func(t): return _pitch_at(lines, t - 150.0)
+	var easy := Scorer.new()
+	easy.setup(lines, 0)
+	_sing(easy, lines, late)
+	var hard := Scorer.new()
+	hard.setup(lines, 2)
+	_sing(hard, lines, late)
+	check(easy.score() > hard.score() + 500, "Easy forgives singing a little late (%d vs %d on Hard)" % [easy.score(), hard.score()])
 
 
 func test_scorer_octave_and_types() -> void:

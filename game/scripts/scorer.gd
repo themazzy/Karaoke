@@ -10,9 +10,16 @@ extends RefCounted
 
 const NOTE_POINTS := 9000.0
 const LINE_POINTS := 1000.0
-const TOLERANCE := [2.0, 1.0, 0.5]  # semitones, by difficulty
+## Per difficulty (Easy, Normal, Hard):
+## pitch tolerance in semitones (any octave counts),
+const TOLERANCE := [2.5, 1.5, 0.75]
+## how late or early (ms) a singer may still be on a neighbouring note's pitch,
+const TIME_SLACK_MS := [200.0, 100.0, 0.0]
+## and how long (ms) a gap in detection keeps the last pitch (see SingScreen).
+const HOLD_MS := [300.0, 200.0, 120.0]
 
-var tolerance := 1.0
+var tolerance := 1.5
+var slack_ms := 100.0
 var lines: Array = []
 ## Per note (same order as `flat`): {hit_ms, total_ms, runs: [[t0, t1], ...]}
 var state: Array = []
@@ -30,6 +37,7 @@ var _line_full_ms := PackedFloat64Array()
 func setup(chart_lines: Array, difficulty := 1) -> void:
 	lines = chart_lines
 	tolerance = TOLERANCE[clampi(difficulty, 0, 2)]
+	slack_ms = TIME_SLACK_MS[clampi(difficulty, 0, 2)]
 	flat.clear()
 	state.clear()
 	_total_weight = 0.0
@@ -91,7 +99,7 @@ func feed(t_ms: float, sung_midi: float) -> void:
 		if b > a and flat[i].weight > 0.0:
 			var st: Dictionary = state[i]
 			st.total_ms += b - a
-			if _is_hit(n, sung_midi):
+			if _is_hit(n, sung_midi) or _near_hit(i, a, b, sung_midi):
 				st.hit_ms += b - a
 				_line_hit_ms[flat[i].line] += b - a
 				_points += NOTE_POINTS * flat[i].weight / _total_weight * (b - a) / n.d
@@ -121,6 +129,23 @@ func rewind(t_ms: float) -> void:
 	_points = maxf(0.0, _points)
 	_cursor = 0
 	_last_t = NAN
+
+
+func _near_hit(i: int, a: float, b: float, sung_midi: float) -> bool:
+	## A singer slightly late still holds the previous note's pitch at the start
+	## of this one, and one slightly early is already on the next note's pitch.
+	## Within slack_ms of that neighbour, its pitch counts too.
+	if slack_ms <= 0.0 or not is_finite(sung_midi):
+		return false
+	if i > 0 and flat[i - 1].weight > 0.0:
+		var prev: Dictionary = flat[i - 1].note
+		if a - (prev.t + prev.d) <= slack_ms and _is_hit(prev, sung_midi):
+			return true
+	if i + 1 < flat.size() and flat[i + 1].weight > 0.0:
+		var nxt: Dictionary = flat[i + 1].note
+		if nxt.t - b <= slack_ms and _is_hit(nxt, sung_midi):
+			return true
+	return false
 
 
 func _is_hit(n: Dictionary, sung_midi: float) -> bool:

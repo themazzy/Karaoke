@@ -47,9 +47,17 @@ Compatibility renderer instead of Forward+.
   Each syllable is written inside its note, and notes sung one after another
   join into one continuous noodle that breaks only at pauses over 0.3 s; the full lyric line is shown below. The trail behind
   the pointer is your voice; hit parts of a note light up.
-- Scoring is forgiving: a gap in detection shorter than 0.2 s (a consonant or
-  breath) keeps your last pitch.
-- Any octave counts. Tolerance is ±2 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
+- Any octave counts. Difficulty sets how forgiving the scoring is:
+
+  | | Easy | Normal | Hard |
+  |---|---|---|---|
+  | Pitch tolerance | ±2.5 semitones | ±1.5 | ±0.75 |
+  | Late / early on a neighbouring note | 0.2 s | 0.1 s | none |
+  | Detection gap that keeps your pitch | 0.3 s | 0.2 s | 0.12 s |
+
+  Measured on two songs, a sung-along amateur reaches Lead singer or Superstar
+  on Easy and Amateur on Hard; humming unrelated notes stays around Shower
+  singer on Easy.
 - Gold notes are worth double, grey notes are freestyle (not scored),
   purple rap notes only need a voice.
 - **← / →** skip back or forward 5 s (hold to keep skipping). Notes you skip

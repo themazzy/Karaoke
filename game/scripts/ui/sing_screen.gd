@@ -20,8 +20,6 @@ const INTRO_LEAD_S := 5.0
 const INTRO_HINT := "Press Enter to skip the intro"
 ## How long the pointer stays lit after the last detected pitch.
 const POINTER_HOLD_MS := 250
-## Gaps in detection shorter than this keep the last pitch for scoring.
-const SCORE_HOLD_MS := 200
 
 var app  # main.gd
 var song: SongMap
@@ -337,7 +335,7 @@ func _process(delta: float) -> void:
 		if is_finite(sung):
 			p["held_midi"] = sung
 			p["held_at"] = wall
-		elif wall - int(p.get("held_at", -100000)) <= SCORE_HOLD_MS:
+		elif wall - int(p.get("held_at", -100000)) <= Scorer.HOLD_MS[clampi(Settings.difficulty, 0, 2)]:
 			sung = p.get("held_midi", NAN)
 		p.scorer.feed(t, sung)
 		p.pointer["score_ms"] = t

@@ -288,6 +288,14 @@ func test_scorer_rewind() -> void:
 	check(s.score() == full, "singing again after a skip back does not count twice (%d of %d)" % [s.score(), full])
 	s.rewind(lines[1].start_ms)
 	check(s.score() > 0 and s.score() < full, "skipping back mid-song keeps the earlier lines")
+	var up := Scorer.next_rank(5000, 100, 50)
+	check(up.name == "Rising star" and up.at == 6000 and up.points == 1000 and up.notes == 10,
+			"the results say what the next rank needs (%s)" % str(up))
+	check(Scorer.next_rank(9500, 100, 95).is_empty(), "Superstar has no next rank")
+	var a := Scorer.new()
+	a.setup(lines, 1)
+	_sing(a, lines, func(t): return _pitch_at(lines, t))
+	check(is_equal_approx(a.accuracy(), 1.0), "perfect singing is 100 %% of notes hit (%.2f)" % a.accuracy())
 
 
 func test_scorer_silent_and_wrong() -> void:
@@ -897,7 +905,15 @@ func test_singing_timing() -> void:
 	sing._last_audio_ms += 1000.0
 	check(sing._scoring_complete(), "results are available after both scoring clocks finish")
 	sing._ended = false
+	sing.skipped = false
+	sing._first_note_ms = 60000.0
+	sing._last_audio_ms = 0.0
+	check(sing.can_skip_intro(), "a long intro can be skipped with Enter")
+	sing.skip_intro()
+	check(not sing.skipped, "skipping the intro is not a practice run")
+	sing._first_note_ms = 6000.0
 	sing._last_audio_ms = 1500.0
+	check(not sing.can_skip_intro(), "no intro skip within 7 s of the singing")
 	sing.skip(-5.0)
 	check(sing.skipped and is_equal_approx(sing._last_audio_ms, 0.0) and sing.players[0].trail.is_empty(),
 			"Left skips back, clamped to the start, and clears the voice trail")

@@ -175,9 +175,39 @@ func summary() -> Dictionary:
 	}
 
 
+const RANKS := [[9000, "Superstar"], [7500, "Lead singer"], [6000, "Rising star"],
+		[4000, "Amateur"], [2000, "Shower singer"]]
+
+
 static func rating(s: int) -> String:
-	for r in [[9000, "Superstar"], [7500, "Lead singer"], [6000, "Rising star"],
-			[4000, "Amateur"], [2000, "Shower singer"]]:
+	for r in RANKS:
 		if s >= r[0]:
 			return r[1]
 	return "Warming up"
+
+
+static func next_rank(s: int, notes: int, notes_hit: int) -> Dictionary:
+	## The next rank above score s: {name, at, points, notes} where points and
+	## notes say roughly how much more it takes. Empty at the top rank.
+	var up := {}
+	for r in RANKS:
+		if s < r[0]:
+			up = {"name": r[1], "at": r[0]}
+	if up.is_empty():
+		return up
+	up["points"] = up.at - s
+	# Scores follow the share of note time hit, so the needed share of notes
+	# gives a good estimate of how many more to hit.
+	up["notes"] = maxi(1, ceili(float(up.at) / 10000.0 * notes) - notes_hit) if notes > 0 else 0
+	return up
+
+
+func accuracy() -> float:
+	## Share of the scored note time sung so far that was hit, 0..1.
+	var hit := 0.0
+	var total := 0.0
+	for i in flat.size():
+		if flat[i].weight > 0.0:
+			hit += state[i].hit_ms
+			total += state[i].total_ms
+	return hit / total if total > 0.0 else 0.0

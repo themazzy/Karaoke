@@ -55,6 +55,12 @@ Compatibility renderer instead of Forward+.
 - **← / →** skip back or forward 5 s (hold to keep skipping). Notes you skip
   back over can be sung again; a run with skips is practice and does not set a
   best score.
+- The top bar with the song name fills from left to right as the song plays.
+  Each score shows the share of note time hit so far.
+- **Enter** during a long intro jumps to 5 s before the first sung note (shown
+  as a hint); after the last line, Enter shows your score.
+- The results show the share of notes hit and what the next rank needs (points
+  and about how many more notes).
 - **Esc** pauses (resume, restart, original vocals, back). **V** turns the original
   singer's voice on or off (the separated vocal track, mixed under the music);
   **↑ / ↓** raise/lower its volume; **- / +** also work. A brief message shows

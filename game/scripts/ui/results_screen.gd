@@ -50,7 +50,14 @@ func _ready() -> void:
 		if not solo and int(r.get("score", 0)) == top and _winners(top) == 1:
 			rating = "★ " + rating
 		_centered(c, Main.big_label(rating, 52 if solo else 40, Main.ACCENT))
-		_centered(c, Main.big_label("Notes hit: %d of %d" % [r.get("notes_hit", 0), r.get("notes", 0)], 30))
+		var notes := int(r.get("notes", 0))
+		var hit := int(r.get("notes_hit", 0))
+		_centered(c, Main.big_label("Notes hit: %d of %d  (%d %%)" % [hit, notes,
+				roundi(100.0 * hit / notes) if notes > 0 else 0], 30))
+		var up := Scorer.next_rank(int(r.get("score", 0)), notes, hit)
+		if not up.is_empty():
+			_centered(c, Main.big_label("Next: %s at %d  ·  %d points, about %d more notes" % [
+					up.name, up.at, up.points, up.notes], 26, Main.MUTED))
 		_centered(c, Main.big_label("Golden notes: %d of %d" % [r.get("golden_hit", 0), r.get("golden", 0)], 30))
 	var best_text := "New best!" if new_best else "Best: %d" % Scores.best(song.dir)
 	if practice:

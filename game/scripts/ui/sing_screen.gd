@@ -15,6 +15,9 @@ const GUIDE_REPEAT_MS := 120
 ## Left / Right skip this far; holding the key repeats every SEEK_REPEAT_MS.
 const SKIP_S := 5.0
 const SEEK_REPEAT_MS := 250
+## Enter during a long intro jumps to this long before the first sung note.
+const INTRO_LEAD_S := 5.0
+const INTRO_HINT := "Press Enter to skip the intro"
 ## How long the pointer stays lit after the last detected pitch.
 const POINTER_HOLD_MS := 250
 ## Gaps in detection shorter than this keep the last pitch for scoring.
@@ -49,6 +52,11 @@ var _last_audio_ms := 0.0
 var _video_check := 0.0
 var _video_started := false
 var _hint_left := 0.0
+var _progress: ColorRect
+var _progress_edge: ColorRect
+## Chart time of the first sung note, for Enter to skip the intro.
+var _first_note_ms := INF
+var _intro_hint := false
 var _tail_ms := -1.0  # scoring time left after the audio has ended
 var _guide_repeat_at_ms := 0
 var _seek_repeat_at_ms := 0
@@ -62,11 +70,33 @@ func _ready() -> void:
 	col.set_anchors_preset(PRESET_FULL_RECT)
 	col.add_theme_constant_override("separation", 10)
 	add_child(col)
+	# The top bar fills from left to right as the song plays.
+	var header := Control.new()
+	header.custom_minimum_size.y = 96
+	col.add_child(header)
+	var track := ColorRect.new()
+	track.color = Color(0, 0, 0, 0.35)
+	track.set_anchors_preset(PRESET_FULL_RECT)
+	track.mouse_filter = MOUSE_FILTER_IGNORE
+	header.add_child(track)
+	_progress = ColorRect.new()
+	_progress.color = Color(Main.ACCENT, 0.3)
+	_progress.anchor_bottom = 1.0
+	_progress.mouse_filter = MOUSE_FILTER_IGNORE
+	header.add_child(_progress)
+	_progress_edge = ColorRect.new()
+	_progress_edge.color = Main.ACCENT
+	_progress_edge.anchor_top = 1.0
+	_progress_edge.anchor_bottom = 1.0
+	_progress_edge.offset_top = -4.0
+	_progress_edge.mouse_filter = MOUSE_FILTER_IGNORE
+	header.add_child(_progress_edge)
 	var top := MarginContainer.new()
+	top.set_anchors_preset(PRESET_FULL_RECT)
 	for side in ["left", "right"]:
 		top.add_theme_constant_override("margin_" + side, 60)
-	top.add_theme_constant_override("margin_top", 30)
-	col.add_child(top)
+	top.add_theme_constant_override("margin_top", 26)
+	header.add_child(top)
 	var head := HBoxContainer.new()
 	top.add_child(head)
 	var name_label := Main.big_label(song.display_name(), 32, Main.TEXT)
@@ -111,6 +141,11 @@ func _ready() -> void:
 		lane.next.base_color = Main.MUTED
 		lane.next.visible = not two_lanes
 		box.add_child(lane.next)
+	for lane in lanes:
+		for l in lane.lines:
+			if not l.notes.is_empty():
+				_first_note_ms = minf(_first_note_ms, float(l.notes[0].t))
+				break
 	_hint = Main.big_label("", 24, Main.MUTED)
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(_hint)
@@ -136,7 +171,7 @@ func _ready() -> void:
 		_guide = _player(vocals)
 		_set_guide(Settings.guide_vocal)
 	if _hint_left <= 0.0:
-		_show_hint("Esc pause   ·   ← / → skip 5 s   ·   V original vocals   ·   ↑ / ↓ their volume", 5.0)
+		_show_hint("Esc pause   ·   ← / → skip 5 s   ·   V original vocals   ·   ↑ / ↓ their volume", 4.0)
 	get_tree().create_timer(LEAD_IN_S).timeout.connect(_start)
 
 
@@ -330,7 +365,8 @@ func _process(delta: float) -> void:
 			while p.trail.size() > 0 and p.trail[0].x < t - TRAIL_KEEP_MS:
 				p.trail.pop_front()
 		var pts := str(p.scorer.score(t))
-		p.label.text = pts if players.size() == 1 else "%s  %s" % [p.name, pts]
+		var acc := "  ·  %d %%" % roundi(p.scorer.accuracy() * 100.0)
+		p.label.text = (pts + acc) if players.size() == 1 else "%s  %s%s" % [p.name, pts, acc]
 	var done := true
 	for lane in lanes:
 		_update_line(lane, chart_t)
@@ -348,6 +384,17 @@ func _process(delta: float) -> void:
 		if _video_check <= 0.0 or not _video_started:
 			_video_check = 2.0
 			_sync_video(false)
+	_update_progress()
+	# Offer to skip a long intro until it is nearly over.
+	# (Waits for the controls hint at the start to go first.)
+	var intro := can_skip_intro()
+	if intro and not _intro_hint and _hint_left <= 0.0:
+		_intro_hint = true
+		_show_hint(INTRO_HINT, 600.0)
+	elif not intro and _intro_hint:
+		_intro_hint = false
+		if _hint.text == INTRO_HINT:
+			_show_hint("", 0.0)
 
 
 func _update_line(lane: Dictionary, chart_t: float) -> void:
@@ -486,17 +533,41 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func skip(seconds: float) -> void:
+	## Left / Right: jump back or forward. A run with skips is practice.
+	if _music == null or not _music.playing:
+		return
+	seek_to(audio_ms() / 1000.0 + seconds)
+	skipped = true
+	var pos := _last_audio_ms / 1000.0
+	_show_hint("%s  %d:%02d" % ["⏩" if seconds > 0.0 else "⏪", int(pos) / 60, int(pos) % 60], 1.5)
+
+
+func can_skip_intro() -> bool:
+	## True while more than INTRO_LEAD_S + 2 s remain before the first sung note.
+	if not _started or _music == null or not _music.playing or is_inf(_first_note_ms):
+		return false
+	return audio_ms() - song.offset_ms < _first_note_ms - (INTRO_LEAD_S + 2.0) * 1000.0
+
+
+func skip_intro() -> void:
+	## Enter during a long intro: jump to INTRO_LEAD_S before the singing starts.
+	## Nothing has been sung yet, so this is not practice.
+	seek_to((_first_note_ms + song.offset_ms) / 1000.0 - INTRO_LEAD_S)
+	_intro_hint = false
+	_show_hint("", 0.0)
+
+
+func seek_to(seconds: float) -> void:
 	## Jumps the music, original vocals, video, lyrics and notes together.
 	## Notes from the new position on can be sung (and scored) again.
 	if _music == null or not _music.playing:
 		return
 	var length := _music.stream.get_length()
-	var pos := clampf(audio_ms() / 1000.0 + seconds, 0.0, maxf(0.0, length - 1.0))
+	var pos := clampf(seconds, 0.0, maxf(0.0, length - 1.0))
 	_music.seek(pos)
 	if _guide and _guide.playing:
 		_guide.seek(pos)
 	_last_audio_ms = pos * 1000.0
-	skipped = true
 	_all_done = false
 	var chart_t := _last_audio_ms - song.offset_ms
 	for p in players:
@@ -510,8 +581,18 @@ func skip(seconds: float) -> void:
 		_update_line(lane, chart_t)
 	if _video:
 		_sync_video(true)
-	var m := int(pos) / 60
-	_show_hint("%s  %d:%02d" % ["⏩" if seconds > 0.0 else "⏪", m, int(pos) % 60], 1.5)
+	_update_progress()
+
+
+func _update_progress() -> void:
+	## The top bar's fill: how much of the song has played.
+	if _progress == null or _music == null or _music.stream == null:
+		return
+	var length := _music.stream.get_length()
+	var k := clampf(_last_audio_ms / 1000.0 / length, 0.0, 1.0) if length > 0.0 else 0.0
+	var w: float = _progress.get_parent().size.x * k
+	_progress.size = Vector2(w, _progress.get_parent().size.y)
+	_progress_edge.size = Vector2(w, 4.0)
 
 
 func _show_hint(text: String, seconds: float) -> void:

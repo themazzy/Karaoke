@@ -725,6 +725,9 @@ func test_part_choices() -> void:
 	var two: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2)
 	check(two[0].parts == [0, 1] and two[1].parts == [1, 0], "two singers take different parts first")
 	check(two.size() == 4 and two[3].parts == [1, 1], "or both sing one part")
+	var named: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2, ["Jan", ""])
+	check(named[0].label == "Jan: Anna  ·  Player 2: Ben" and named[3].label == "Both sing Ben",
+			"duet choices name which singer takes which part")
 	var fixtures := LibraryScreen.scan(ProjectSettings.globalize_path(FIXTURES))
 	var duet: SongMap = fixtures.filter(func(s): return s.is_duet())[0]
 	var solo: SongMap = fixtures.filter(func(s): return not s.is_duet())[0]
@@ -785,7 +788,8 @@ func test_two_players() -> void:
 	var lib = main.screen
 	lib.select_song(0)
 	lib._update_buttons()
-	check(lib._part.visible and lib._part.get_item_text(0) == "Anna & Ben", "two singers share the duet")
+	check(lib._part.visible and lib._part.get_item_text(0) == "%s: Anna  ·  %s: Ben" % [settings.player_name(0), settings.player_name(1)],
+			"two singers share the duet, and the choice says who sings which part")
 	check(lib._mic_meters.size() == 2, "a meter per player")
 	lib._part.select(1)
 	lib._sing()

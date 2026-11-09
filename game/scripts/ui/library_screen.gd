@@ -679,7 +679,8 @@ func _update_buttons() -> void:
 	if duet:
 		var keep := _part.selected
 		_part.clear()
-		_part_choices = part_choices(s.parts.map(func(p): return p.name), Settings.player_count)
+		_part_choices = part_choices(s.parts.map(func(p): return p.name), Settings.player_count,
+				[Settings.player_name(0), Settings.player_name(1)])
 		for c in _part_choices:
 			_part.add_item(c.label)
 		_part.select(clampi(keep, 0, _part_choices.size() - 1) if keep >= 0 else 0)
@@ -700,9 +701,12 @@ static func mode_text(s: SongMap, players: int) -> String:
 	return ""
 
 
-static func part_choices(names: Array, players: int) -> Array:
+static func part_choices(names: Array, players: int, singers: Array = []) -> Array:
 	## Ways to share a duet's parts: {label, parts: part index per player}.
 	## Two singers take different parts first, then both may sing one part.
+	## Labels say who sings what, e.g. "Jan: Anna  ·  Eva: Ben".
+	var who := func(i: int) -> String:
+		return str(singers[i]) if i < singers.size() and str(singers[i]) != "" else "Player %d" % (i + 1)
 	var out := []
 	if players == 1:
 		for i in names.size():
@@ -711,9 +715,10 @@ static func part_choices(names: Array, players: int) -> Array:
 	for a in names.size():
 		for b in names.size():
 			if a != b:
-				out.append({"label": "%s & %s" % [names[a], names[b]], "parts": [a, b]})
+				out.append({"label": "%s: %s  ·  %s: %s" % [who.call(0), names[a], who.call(1), names[b]],
+						"parts": [a, b]})
 	for i in names.size():
-		out.append({"label": "Both: %s" % names[i], "parts": [i, i]})
+		out.append({"label": "Both sing %s" % names[i], "parts": [i, i]})
 	return out
 
 

@@ -94,8 +94,13 @@ func _ready() -> void:
 		hw.size_flags_vertical = SIZE_EXPAND_FILL
 		box.add_child(hw)
 		if two_lanes:
-			var tag := Main.big_label(" ".join(lane.players.map(func(p): return p.name)), 26,
+			# Who sings this lane, and which part of the duet it is.
+			var who := " & ".join(lane.players.map(func(p): return p.name))
+			var part_name: String = lane.players[0].get("part_name", "")
+			var tag := Main.big_label(who + ("  ·  " + part_name if part_name != "" else ""), 30,
 					lane.players[0].color)
+			tag.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+			tag.add_theme_constant_override("outline_size", 8)
 			tag.position = Vector2(16, 8)
 			hw.add_child(tag)
 		lane.highway = hw

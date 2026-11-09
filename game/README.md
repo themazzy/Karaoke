@@ -42,8 +42,8 @@ Compatibility renderer instead of Forward+.
 
 - Notes scroll from right to left towards your pointer, a third of the way in;
   higher notes are higher up. The pitch scale stays fixed for the whole song.
-  Each syllable is written inside its note, and the syllables of one word are
-  joined into one shape; the full lyric line is shown below. The trail behind
+  Each syllable is written inside its note, and notes sung one after another
+  join into one continuous noodle that breaks only at pauses over 0.3 s; the full lyric line is shown below. The trail behind
   the pointer is your voice; hit parts of a note light up.
 - Scoring is forgiving: a gap in detection shorter than 0.2 s (a consonant or
   breath) keeps your last pitch.

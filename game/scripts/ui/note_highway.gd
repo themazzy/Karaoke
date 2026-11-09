@@ -3,8 +3,8 @@ extends Control
 ## towards a fixed "now" point a third of the way in, where each singer's
 ## pointer shows the pitch being sung. Hit parts light up, and the trail of
 ## each voice drifts off to the left. With two singers on the same part, each
-## one's hits fill half of the note bar. Syllables sit inside the rounded
-## bars; the complete karaoke lyric line remains below the highway.
+## one's hits fill half of the note bar. Syllables sit inside the notes, and
+## notes sung one after another join into one noodle until a pause.
 
 const Main := preload("res://scripts/ui/main.gd")
 const Ribbon := preload("res://scripts/ui/note_ribbon.gd")
@@ -21,6 +21,8 @@ const IDLE_POINTER := Color("#8a8a8a")
 const MIN_NOTE_HEIGHT := 52.0
 const MAX_NOTE_HEIGHT := 68.0
 const NOTE_MARGIN := 36.0
+## Notes closer together than this are joined into one shape.
+const PHRASE_GAP_MS := 300.0
 
 var _lo := 60.0
 var _hi := 72.0
@@ -108,27 +110,17 @@ func _fit_range() -> void:
 
 
 static func word_groups_for(notes: Array) -> PackedInt32Array:
-	# Spaces end words, but a following melisma still holds that same word.
-	# Keep the pending boundary until the next actual sung syllable arrives.
+	## Notes sung one after another form one continuous "noodle"; a pause
+	## longer than PHRASE_GAP_MS (or a new line) starts the next one.
 	var groups := PackedInt32Array()
-	var word := -1
-	var next_word := 0
-	var word_ended := false
+	var group := -1
+	var last_end := -INF
 	for n in notes:
-		var raw := str(n.get("text", ""))
-		var text := raw.strip_edges()
-		var space_after := raw != raw.strip_edges(false, true)
-		if text == "":
-			word = -1
-			word_ended = false
-		elif text == "~":
-			word_ended = word_ended or space_after
-		else:
-			if word < 0 or word_ended or raw != raw.strip_edges(true, false):
-				word = next_word
-				next_word += 1
-			word_ended = space_after
-		groups.append(word)
+		var start := float(n.get("t", 0))
+		if group < 0 or start - last_end > PHRASE_GAP_MS:
+			group += 1
+		groups.append(group)
+		last_end = maxf(last_end, start + float(n.get("d", 0)))
 	return groups
 
 

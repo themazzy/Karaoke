@@ -26,7 +26,7 @@ const MUSIC_BUS := "Music"
 const RATE := 16000.0
 const WINDOW := 1024  # 64 ms at 16 kHz
 const HOP := 640  # one detection per 40 ms
-const MIN_CONFIDENCE := 0.6
+const MIN_CONFIDENCE := 0.5
 const LOW_CUT_HZ := 90.0
 ## Bleed removal: speaker-to-mic delays searched, and the envelope block size.
 const MAX_LAG_MS := 500.0

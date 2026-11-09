@@ -399,10 +399,12 @@ func test_app_smoke() -> void:
 	await get_tree().process_frame
 	check(main.screen is LibraryScreen, "starts on the library")
 	check(main.screen.songs.size() == 2, "library lists the fixtures")
-	check(main.screen._part.visible, "the duet shows a part picker")
+	main.screen._sing()
+	check(main.screen._duet.visible and main.screen is LibraryScreen,
+			"Sing! on a duet first asks who sings which part")
+	main.screen.close_duet()
 	main.screen.select_song(1)
 	main.screen._update_buttons()
-	check(not main.screen._part.visible, "a solo song hides it")
 	main.screen.show_hits([{"song_id": 5, "artist": "A", "title": "B", "rating": 4.0},
 			{"song_id": 6, "artist": "C", "title": "D"}])
 	check(main.screen._picker.visible and main.screen._hits_list.item_count == 2,
@@ -720,19 +722,14 @@ func test_calibration_helpers() -> void:
 
 
 func test_part_choices() -> void:
-	var one: Array = LibraryScreen.part_choices(["Anna", "Ben"], 1)
-	check(one.size() == 2 and one[1].parts == [1], "one singer picks a part")
-	var two: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2)
-	check(two[0].parts == [0, 1] and two[1].parts == [1, 0], "two singers take different parts first")
-	check(two.size() == 4 and two[3].parts == [1, 1], "or both sing one part")
-	var named: Array = LibraryScreen.part_choices(["Anna", "Ben"], 2, ["Jan", ""])
-	check(named[0].label == "Jan: Anna  ·  Player 2: Ben" and named[3].label == "Both sing Ben",
-			"duet choices name which singer takes which part")
 	var fixtures := LibraryScreen.scan(ProjectSettings.globalize_path(FIXTURES))
+	var duet_song: SongMap = fixtures.filter(func(s): return s.is_duet())[0]
+	check(LibraryScreen.preview_lines(duet_song, 0) != "" and LibraryScreen.preview_lines(duet_song, 0)
+			!= LibraryScreen.preview_lines(duet_song, 1), "each part previews its own lines")
 	var duet: SongMap = fixtures.filter(func(s): return s.is_duet())[0]
 	var solo: SongMap = fixtures.filter(func(s): return not s.is_duet())[0]
 	check(LibraryScreen.mode_text(solo, 2).contains("both sing all of it"), "two singers on a solo song sing it together")
-	check(LibraryScreen.mode_text(duet, 2).contains("take a part"), "two singers on a duet can split the parts")
+	check(LibraryScreen.mode_text(duet, 2).contains("who sings which part"), "two singers on a duet can split the parts")
 	check(LibraryScreen.mode_text(solo, 1) == "", "one singer on a solo song needs no explanation")
 
 
@@ -788,11 +785,13 @@ func test_two_players() -> void:
 	var lib = main.screen
 	lib.select_song(0)
 	lib._update_buttons()
-	check(lib._part.visible and lib._part.get_item_text(0) == "%s: Anna  ·  %s: Ben" % [settings.player_name(0), settings.player_name(1)],
-			"two singers share the duet, and the choice says who sings which part")
 	check(lib._mic_meters.size() == 2, "a meter per player")
-	lib._part.select(1)
 	lib._sing()
+	check(lib._duet.visible and lib.duet_parts == [0, 1] and lib._duet_columns.get_child_count() == 2,
+			"two singers see their own part side by side")
+	lib.swap_duet_parts()
+	check(lib.duet_parts == [1, 0], "Swap exchanges the parts")
+	lib.start_duet()
 	await get_tree().process_frame
 	var sing = main.screen
 	check(sing is SingScreen and sing.players.size() == 2, "two players sing")

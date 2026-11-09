@@ -35,9 +35,16 @@ var _ready_error: Label
 var _ready_mode: Label
 var _sing_btn: Button
 var _difficulty: OptionButton
-var _part: OptionButton
-var _part_label: Label
-var _part_choices: Array = []  # per _part item: the part each player sings
+# Duet screen: who sings which part, shown when Sing! is pressed on a duet.
+var _duet: Control
+var _duet_song: SongMap
+## The part each player sings (one entry per singer).
+var duet_parts: Array = []
+var _duet_title: Label
+var _duet_columns: HBoxContainer
+var _duet_swap: Button
+var _duet_both: HBoxContainer
+var _duet_start: Button
 var _players: OptionButton
 var _mic_box: VBoxContainer
 var _mic_labels: Array = []
@@ -108,6 +115,7 @@ func _ready() -> void:
 	col.add_child(hint)
 
 	_build_import_page()
+	_build_duet_screen()
 
 	_file_dialog = FileDialog.new()
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -267,12 +275,6 @@ func _build_ready_panel(body: HBoxContainer) -> void:
 		_build_meters()
 		_update_buttons())
 	grid.add_child(_players)
-	_part_label = _dim_label("Sing as")
-	grid.add_child(_part_label)
-	_part = OptionButton.new()
-	_part.size_flags_horizontal = SIZE_EXPAND_FILL
-	_part.clip_text = true
-	grid.add_child(_part)
 	grid.add_child(_dim_label("Difficulty"))
 	_difficulty = OptionButton.new()
 	_difficulty.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -460,6 +462,10 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and _duet.visible:
+		close_duet()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel") and _import_page.visible:
 		close_import()
 		get_viewport().set_input_as_handled()
@@ -673,17 +679,6 @@ func _selected_song() -> SongMap:
 func _update_buttons() -> void:
 	var s := _selected_song()
 	_sing_btn.disabled = s == null or not s.is_valid()
-	var duet := s != null and s.is_valid() and s.is_duet()
-	_part.visible = duet
-	_part_label.visible = duet
-	if duet:
-		var keep := _part.selected
-		_part.clear()
-		_part_choices = part_choices(s.parts.map(func(p): return p.name), Settings.player_count,
-				[Settings.player_name(0), Settings.player_name(1)])
-		for c in _part_choices:
-			_part.add_item(c.label)
-		_part.select(clampi(keep, 0, _part_choices.size() - 1) if keep >= 0 else 0)
 	_ready_mode.text = mode_text(s, Settings.player_count)
 	_ready_mode.visible = _ready_mode.text != ""
 
@@ -694,43 +689,192 @@ static func mode_text(s: SongMap, players: int) -> String:
 		return ""
 	if s.is_duet():
 		if players == 1:
-			return "Duet: choose which part you sing."
-		return "Duet: each of you can take a part, or you both sing one. Choose in Sing as."
+			return "Duet: press Sing! to choose which part you sing."
+		return "Duet: press Sing! to see who sings which part, and swap if you like."
 	if players == 2:
 		return "Solo song: you both sing all of it at once, each with your own score."
 	return ""
-
-
-static func part_choices(names: Array, players: int, singers: Array = []) -> Array:
-	## Ways to share a duet's parts: {label, parts: part index per player}.
-	## Two singers take different parts first, then both may sing one part.
-	## Labels say who sings what, e.g. "Jan: Anna  ·  Eva: Ben".
-	var who := func(i: int) -> String:
-		return str(singers[i]) if i < singers.size() and str(singers[i]) != "" else "Player %d" % (i + 1)
-	var out := []
-	if players == 1:
-		for i in names.size():
-			out.append({"label": names[i], "parts": [i]})
-		return out
-	for a in names.size():
-		for b in names.size():
-			if a != b:
-				out.append({"label": "%s: %s  ·  %s: %s" % [who.call(0), names[a], who.call(1), names[b]],
-						"parts": [a, b]})
-	for i in names.size():
-		out.append({"label": "Both sing %s" % names[i], "parts": [i, i]})
-	return out
 
 
 func _sing() -> void:
 	var s := _selected_song()
 	if s == null or not s.is_valid():
 		return
-	var parts := []
-	if s.is_duet() and _part.selected >= 0 and _part.selected < _part_choices.size():
-		parts = _part_choices[_part.selected].parts
-		s.select_part(parts[0])
-	app.show_sing(s, parts)
+	if s.is_duet():
+		open_duet(s)
+	else:
+		app.show_sing(s, [])
+
+
+# --- Duet screen: who sings what ----------------------------------------------
+
+
+static func preview_lines(song: SongMap, part: int, count := 4) -> String:
+	## The first lines of a part, so singers can see which lines are theirs.
+	var lines: Array = song.parts[part].lines
+	var out := []
+	for i in mini(count, lines.size()):
+		out.append(SongMap.line_text(lines[i]))
+	if lines.size() > count:
+		out.append("…")
+	return "\n".join(out)
+
+
+func open_duet(s: SongMap) -> void:
+	_duet_song = s
+	if Settings.player_count == 1:
+		duet_parts = [0]
+	else:
+		duet_parts = [0, 1 if s.parts.size() > 1 else 0]
+	_refresh_duet()
+	_duet.visible = true
+	var focus: Control = _duet_start
+	if Settings.player_count == 1 and _duet_columns.get_child_count() > 0:
+		focus = _duet_columns.get_child(0).find_child("Pick", true, false)
+	if focus:
+		focus.grab_focus.call_deferred()
+
+
+func close_duet() -> void:
+	_duet.visible = false
+	_focus_library.call_deferred()
+
+
+func swap_duet_parts() -> void:
+	if duet_parts.size() == 2:
+		duet_parts = [duet_parts[1], duet_parts[0]]
+		_refresh_duet()
+
+
+func set_duet_parts(parts: Array) -> void:
+	duet_parts = parts.duplicate()
+	_refresh_duet()
+
+
+func start_duet() -> void:
+	if _duet_song == null:
+		return
+	var s := _duet_song
+	_duet.visible = false
+	s.select_part(duet_parts[0])
+	app.show_sing(s, duet_parts.duplicate())
+
+
+func _build_duet_screen() -> void:
+	_duet = Control.new()
+	_duet.set_anchors_preset(PRESET_FULL_RECT)
+	_duet.mouse_filter = MOUSE_FILTER_STOP
+	_duet.visible = false
+	add_child(_duet)
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.85)
+	shade.set_anchors_preset(PRESET_FULL_RECT)
+	_duet.add_child(shade)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(PRESET_FULL_RECT)
+	for side in ["left", "right"]:
+		margin.add_theme_constant_override("margin_" + side, 120)
+	for side in ["top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 70)
+	_duet.add_child(margin)
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	card.add_theme_stylebox_override("panel", Main._box(Main.PANEL, 22, 36, 32, Main.BORDER))
+	margin.add_child(card)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 28)
+	card.add_child(col)
+	_duet_title = Label.new()
+	_duet_title.theme_type_variation = "Title"
+	_duet_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_duet_title)
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 28)
+	col.add_child(row)
+	_duet_columns = HBoxContainer.new()
+	_duet_columns.size_flags_horizontal = SIZE_EXPAND_FILL
+	_duet_columns.add_theme_constant_override("separation", 28)
+	row.add_child(_duet_columns)
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 20)
+	col.add_child(foot)
+	foot.add_child(Main.button("Back", close_duet, "Ghost"))
+	_duet_both = HBoxContainer.new()
+	foot.add_child(_duet_both)
+	foot.add_child(Main.spacer())
+	_duet_swap = Main.button("⇄  Swap parts", swap_duet_parts)
+	foot.add_child(_duet_swap)
+	_duet_start = Main.button("Start singing", start_duet, "Primary")
+	_duet_start.add_theme_font_size_override("font_size", 34)
+	foot.add_child(_duet_start)
+
+
+func _refresh_duet() -> void:
+	var s := _duet_song
+	for c in _duet_columns.get_children():
+		_duet_columns.remove_child(c)
+		c.queue_free()
+	for c in _duet_both.get_children():
+		_duet_both.remove_child(c)
+		c.queue_free()
+	var solo := Settings.player_count == 1
+	_duet_title.text = "Which part do you sing?" if solo else "Who sings what?"
+	_duet_swap.visible = not solo
+	_duet_start.visible = not solo
+	if solo:
+		# One singer: every part is a column with its own button.
+		for i in s.parts.size():
+			var pick := Main.button("Sing this part", func(): set_duet_parts([i]); start_duet(), "Primary")
+			pick.name = "Pick"
+			_duet_columns.add_child(_duet_column(s, i, s.parts[i].name, Main.ACCENT, pick))
+		return
+	for p in duet_parts.size():
+		var who := "%s  ·  %s" % [Settings.player_name(p), _mic_name(p)]
+		_duet_columns.add_child(_duet_column(s, duet_parts[p], who, Main.SingScreen.PLAYER_COLORS[p], null))
+	for i in s.parts.size():
+		_duet_both.add_child(Main.button("Both sing %s" % s.parts[i].name,
+				set_duet_parts.bind([i, i]), "Ghost"))
+	if duet_parts[0] == duet_parts[1]:
+		_duet_both.add_child(Main.button("Separate parts", set_duet_parts.bind([0, 1]), "Ghost"))
+
+
+func _duet_column(s: SongMap, part: int, heading: String, color: Color, action: Button) -> Control:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", Main._box(Color(color, 0.1), 18, 32, 28, Color(color, 0.8), 3))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	panel.add_child(box)
+	var who := Label.new()
+	who.text = heading
+	who.add_theme_color_override("font_color", color)
+	who.add_theme_font_size_override("font_size", 30)
+	box.add_child(who)
+	var part_name := Label.new()
+	part_name.theme_type_variation = "Title"
+	part_name.text = s.parts[part].name
+	box.add_child(part_name)
+	var lyrics := Label.new()
+	lyrics.text = preview_lines(s, part)
+	lyrics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lyrics.custom_minimum_size.x = 300
+	lyrics.add_theme_color_override("font_color", Main.MUTED)
+	lyrics.add_theme_font_size_override("font_size", 28)
+	box.add_child(lyrics)
+	if action:
+		box.add_child(Main.spacer(true))
+		box.add_child(action)
+	return panel
+
+
+func _mic_name(i: int) -> String:
+	var dev := str(Settings.player_devices[i]) if i < Settings.player_devices.size() else ""
+	if dev == "":
+		return "default mic"
+	# "Mic in at front panel (Pink) (Realtek(R) Audio)" -> "Mic in at front panel (Pink)"
+	var cut := dev.rfind(" (")
+	return dev.substr(0, cut) if cut > 0 and dev.ends_with(")") else dev
 
 
 func quit_app() -> void:

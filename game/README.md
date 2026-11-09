@@ -59,9 +59,10 @@ Compatibility renderer instead of Forward+.
   singer's voice on or off (the separated vocal track, mixed under the music);
   **↑ / ↓** raise/lower its volume; **- / +** also work. A brief message shows
   the current volume. Settings has the same switch and a volume slider.
-- Duets show **Sing as** in the library, naming who sings which part (e.g.
-  "Player 1: Anna  ·  Player 2: Ben", or "Both sing Anna"). While singing, each
-  duet lane is labelled with its singer and part.
+- **Duets:** pressing **Sing!** opens a "Who sings what?" screen: each player's
+  part and its first lines side by side, with **Swap parts** (or swap mics) and
+  "Both sing ...". One singer picks their part there. While singing, each duet
+  lane is labelled with its singer and part.
 - Songs marked **USDB** use a hand-made chart from usdb.animux.de. Enter your free USDB
   login in Settings → Importing (it is stored only on this PC); without it, songs are
   charted automatically.

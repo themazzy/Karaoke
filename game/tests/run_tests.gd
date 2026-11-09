@@ -53,12 +53,10 @@ func _run() -> void:
 	preload("res://tests/device_regressions.gd").run(check)
 	_current = "test_mic_sensitivity"
 	test_mic_sensitivity()
+	_current = "test_voice_test"
+	test_voice_test()
 	_current = "test_pointer_pipeline"
 	await preload("res://tests/pointer_regressions.gd").run(self, check)
-	_current = "test_note_labels"
-	preload("res://tests/note_label_regressions.gd").run(check)
-	_current = "test_word_ribbons"
-	preload("res://tests/ribbon_regressions.gd").run(check)
 	_current = "test_melisma_text"
 	await preload("res://tests/melisma_text_regressions.gd").run(self, check)
 	_current = "test_guide_volume"
@@ -81,6 +79,33 @@ func check(cond: bool, what: String) -> void:
 	if not cond:
 		failures += 1
 		printerr("FAIL %s: %s" % [_current, what])
+
+
+func test_voice_test() -> void:
+	var mic := MicInput.new()
+	mic._decim = 3
+	mic.configure([MicVoice.Channel.MIX], [-50])
+	var page = preload("res://scripts/ui/settings_dialog.gd").new()
+	page.mic = mic
+	page._p[0].gate.value = -50
+	page._toggle_voice_test()
+	check(mic.voice(0).recording_on, "the voice test records the analysed mic")
+	var tone := sine(220.0, 48000.0, 480 * 60, 0.3)
+	for k in 60:
+		var frames := PackedVector2Array()
+		for i in range(k * 480, (k + 1) * 480):
+			frames.append(Vector2(tone[i], tone[i]))
+		mic.feed_stereo(frames)
+		page._voice_test_tick(0.01)
+	page._vt_left = 0.001
+	page._voice_test_tick(0.01)
+	check(not mic.voice(0).recording_on, "the voice test stops by itself")
+	check(page._vt_status.text.contains("a clear note"), "the voice test reports how often a note was found")
+	var wav := ProjectSettings.globalize_path("user://mic-test-1.wav")
+	check(FileAccess.file_exists(wav), "the voice test saves the recording")
+	DirAccess.remove_absolute(wav)
+	page.free()
+	mic.free()
 
 
 func test_mic_sensitivity() -> void:
@@ -129,17 +154,20 @@ func test_note_highway() -> void:
 	notes.append({"start_ms": 6000, "end_ms": 9000, "notes": [
 			{"t": 6000, "d": 3000, "pitch": 88, "type": "normal"}]})
 	hw.lines = notes
-	var note_y := hw.y_of(69.0)
 	var note_x := hw.x_of(6000.0)
 	for t in [500.0, 3000.0, 6500.0, 9500.0]:
 		hw.time_ms = t
 		hw.score_ms = t
 		hw.set_line(notes[2], 2)
-		hw._process(1.0)
-		check(is_equal_approx(hw.y_of(69.0), note_y), "note height stays fixed at %.0f ms" % t)
+		hw._process(5.0)  # settle on this line's scale
+		var note_y := hw.y_of(69.0)
+		hw.time_ms = t + 30.0
+		hw._process(0.016)
+		check(is_equal_approx(hw.y_of(69.0), note_y), "note height does not wobble within a line at %.0f ms" % t)
+		hw.time_ms = t
 		check(hw.x_of(6000.0) < note_x, "notes scroll left at %.0f ms" % t)
 		note_x = hw.x_of(6000.0)
-	check(hw.y_of(88.0) > 0.0 and hw.y_of(64.0) < hw.size.y, "the fixed scale fits the whole part")
+	check(hw.y_of(88.0) > 0.0 and hw.y_of(88.0) < hw.size.y, "the scale follows a phrase in another register")
 	check(is_equal_approx(hw.x_of(hw.score_ms), 640.0), "due notes meet the pointer at one third")
 	hw.time_ms = 1000.0
 	hw.score_ms = 768.0  # 200 ms TV/mic delay plus the analysis half-window
@@ -147,15 +175,18 @@ func test_note_highway() -> void:
 			"a 200 ms TV/mic calibration keeps the note cue on the music clock")
 	check(hw.x_of(hw.score_ms) < 640.0,
 			"historical scored singing is drawn behind the current playback cue")
+	hw.time_ms = 1000.0
+	hw._process(5.0)  # settle on the scale of the line at 1000 ms
 	var singer := {"now": NAN, "last": NAN, "color": Color("#7df9c8")}
 	var idle := hw._pointer_position(singer)
 	check(idle.is_equal_approx(Vector2(640, 220)), "the pointer is visible before the first voice")
 	check(hw._pointer_color(singer) == Color("#8a8a8a"), "the quiet pointer is opaque grey")
-	singer.now = 69.0
-	singer.last = 69.0
+	var sung := hw._lo + 3.0
+	singer.now = sung
+	singer.last = sung
 	var singing := hw._pointer_position(singer)
-	check(singing.x == idle.x and is_equal_approx(singing.y, note_y), "pitch changes only the pointer height")
-	check(hw._pointer_color(singer) == Color.WHITE, "detected voice turns the pointer white")
+	check(singing.x == idle.x and is_equal_approx(singing.y, hw.y_of(sung)), "pitch changes only the pointer height")
+	check(hw._pointer_color(singer) == Color("#7df9c8"), "detected voice lights the pointer in the singer's colour")
 	singer.now = NAN
 	check(hw._pointer_position(singer) == singing, "silence holds the last pitch")
 	check(hw._pointer_color(singer) == Color("#8a8a8a"), "silence returns the pointer to grey")

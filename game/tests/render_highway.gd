@@ -25,7 +25,7 @@ func _render() -> void:
 	bg.size = canvas.size
 	bg.color = Main.BG
 	canvas.add_child(bg)
-	var title := Main.big_label("KARAOKE  /  Connected words", 36, Main.TEXT)
+	var title := Main.big_label("KARAOKE  /  Note highway", 36, Main.TEXT)
 	title.position = Vector2(60, 55)
 	canvas.add_child(title)
 	var notes := [
@@ -67,7 +67,7 @@ func _render() -> void:
 	canvas.add_child(next)
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var output := args[0] if not args.is_empty() else ProjectSettings.globalize_path("user://note-ribbon-preview.png")
+	var output := args[0] if not args.is_empty() else ProjectSettings.globalize_path("user://note-highway-preview.png")
 	var result := viewport.get_texture().get_image().save_png(output)
 	print("Preview saved: ", result)
 	viewport.queue_free()

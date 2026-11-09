@@ -52,8 +52,8 @@ static func run(root: Node, check: Callable) -> void:
 	_tick(sing)
 	check.call(not is_nan(pointer.now) and absf(pointer.now - 69.0) < 0.2,
 			"detected microphone MIDI reaches the highway's shared pointer state")
-	check.call(highway._pointer_color(pointer) == Color.WHITE,
-			"the detected voice turns the drawn pointer white")
+	check.call(highway._pointer_color(pointer) == pointer.color,
+			"the detected voice lights the drawn pointer in the singer's colour")
 	var first_position: Vector2 = highway._pointer_position(pointer)
 	var second_ready := await _feed_tone(root, mic, 523.2511, 72.0, events)
 	check.call(second_ready, "a different sung pitch reaches the main thread")
@@ -65,6 +65,9 @@ static func run(root: Node, check: Callable) -> void:
 			"a higher non-octave pitch moves the same highway pointer upward")
 	var quiet_ready := await _feed_tone(root, mic, 0.0, NAN, events)
 	check.call(quiet_ready, "synthetic silence clears pitch through the worker handoff")
+	_tick(sing)
+	check.call(not is_nan(pointer.now), "a short gap keeps the pointer lit")
+	await root.get_tree().create_timer(0.3).timeout
 	_tick(sing)
 	check.call(is_nan(pointer.now) and highway._pointer_color(pointer) == highway.IDLE_POINTER,
 			"silence returns the pointer to grey")

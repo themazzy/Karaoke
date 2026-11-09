@@ -12,6 +12,8 @@ const PLAYER_COLORS := [Color("#7df9c8"), Color("#ff9f43")]
 const LEAD_IN_S := 1.0
 const TRAIL_KEEP_MS := 15000.0
 const GUIDE_REPEAT_MS := 120
+## How long the pointer stays lit after the last detected pitch.
+const POINTER_HOLD_MS := 250
 
 var app  # main.gd
 var song: SongMap
@@ -288,15 +290,21 @@ func _process(delta: float) -> void:
 		# into a new phrase/register. Fold its octave against that same phrase.
 		var sung_line := SongMap.find_line(lane.lines, t, lane.hint)
 		var near: int = sung_line if sung_line >= 0 else lane.lines.size() - 1
+		var now_ms := Time.get_ticks_msec()
 		if is_nan(display_sung):
-			p.pointer.now = NAN
+			# Consonants and breaths drop single detections. Keep the pointer
+			# lit through such short gaps so it does not flicker; scoring above
+			# still uses every raw detection.
+			if now_ms - int(p.pointer.get("heard_ms", -100000)) > POINTER_HOLD_MS:
+				p.pointer.now = NAN
 		elif near >= 0:
+			p.pointer["heard_ms"] = now_ms
 			var shown := Scorer.display_pitch(display_sung, _target_pitch(lane.lines[near], t))
 			if is_finite(p.pointer.now):
 				shown = lerpf(p.pointer.now, shown, 1.0 - exp(-maxf(0.0, delta) / 0.05))
 			p.pointer.now = shown
 			p.pointer.last = shown
-		if sung_line >= 0 and not is_nan(p.pointer.now):
+		if sung_line >= 0 and not is_nan(display_sung) and not is_nan(p.pointer.now):
 			p.trail.append(Vector2(t, p.pointer.now))
 			while p.trail.size() > 0 and p.trail[0].x < t - TRAIL_KEEP_MS:
 				p.trail.pop_front()

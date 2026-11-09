@@ -35,6 +35,10 @@ var external := false
 var packets := 0
 ## Wall-clock time of the last detection; -1 before capture or after a timeout.
 var last_pitch_ms := -1
+## While true, every analysed sample (after mic sensitivity) is kept in
+## `recording`, for the voice test in Settings.
+var recording_on := false
+var recording := PackedFloat32Array()
 
 var _buf := PackedFloat32Array()
 var _since := 0
@@ -83,6 +87,8 @@ func feed_samples(xs: PackedFloat32Array, hub: MicInput) -> bool:
 
 func _push(x: float, hub: MicInput) -> void:
 	x *= input_gain
+	if recording_on:
+		recording.append(x)
 	_buf.append(x)
 	_since += 1
 	_envelope(x, hub)

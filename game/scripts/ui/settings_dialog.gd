@@ -47,6 +47,11 @@ var _nav: Array[Button] = []
 var _pages: Array[Control] = []
 var _scroll: ScrollContainer
 var _section := 0
+const VOICE_TEST_S := 10.0
+var _vt_btn: Button
+var _vt_status: Label
+var _vt_left := 0.0
+var _vt_stats: Array = []  # per voice: {sound, note, conf}
 
 
 class LevelMeter extends Control:
@@ -265,6 +270,15 @@ func _build_calibration(page: VBoxContainer) -> void:
 	c.add_child(_cal_status)
 	_set_cal_step(0)
 
+	c = _card(page, "Test my voice")
+	c.add_child(_text("Sing a few lines, as you would in a song, for %d seconds. It shows how often a clear note was found while you were singing, and saves the recording (mic-test-1.wav) so a problem can be looked into." % int(VOICE_TEST_S)))
+	_vt_btn = Main.button("Start the voice test", _toggle_voice_test, "Primary")
+	_vt_btn.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	c.add_child(_vt_btn)
+	_vt_status = _text("")
+	_vt_status.add_theme_color_override("font_color", Main.GOLD)
+	c.add_child(_vt_status)
+
 
 func _build_sound(page: VBoxContainer) -> void:
 	var c := _card(page, "Original vocals")
@@ -368,12 +382,16 @@ func show_section(i: int) -> void:
 
 
 func cancel() -> void:
+	if _vt_left > 0.0:
+		_finish_voice_test(false)
 	_revert_live()
 	hide()
 	closed.emit()
 
 
 func save_and_close() -> void:
+	if _vt_left > 0.0:
+		_finish_voice_test(false)
 	_save()
 	hide()
 	closed.emit()
@@ -385,9 +403,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not visible or mic == null:
 		return
+	if _vt_left > 0.0:
+		_voice_test_tick(delta)
 	for i in mini(_p.size(), mic.voices.size()):
 		var v: MicVoice = mic.voices[i]
 		var db := linear_to_db(maxf(v.level, 1e-5))
@@ -521,6 +541,98 @@ func _on_calibrated(r: Dictionary) -> void:
 	else:
 		lines.append("Press Save to keep what was measured, or fix it and calibrate again.")
 	_cal_status.text = "\n".join(lines)
+
+
+func _toggle_voice_test() -> void:
+	if _vt_left > 0.0:
+		_finish_voice_test(false)
+		return
+	if mic == null:
+		return
+	_apply_live()
+	_vt_stats.clear()
+	for v in mic.voices:
+		_vt_stats.append({"sound": 0, "note": 0, "conf": 0.0, "db": 0.0})
+	_set_recording(true)
+	_vt_left = VOICE_TEST_S
+	_vt_btn.text = "Stop"
+
+
+func _voice_test_tick(delta: float) -> void:
+	_vt_left -= delta
+	for i in mini(_vt_stats.size(), mic.voices.size()):
+		var v: MicVoice = mic.voices[i]
+		var db := linear_to_db(maxf(v.level, 1e-5))
+		# Frames where the mic hears more than the room: the singer is singing.
+		if db >= _p[i].gate.value + 6.0:
+			var s: Dictionary = _vt_stats[i]
+			s.sound += 1
+			s.db += db
+			s.conf += v.confidence
+			if not is_nan(v.midi):
+				s.note += 1
+	_vt_status.text = "Sing now… %d s left" % ceili(maxf(_vt_left, 0.0))
+	if _vt_left <= 0.0:
+		_finish_voice_test(true)
+
+
+func _finish_voice_test(complete: bool) -> void:
+	_vt_left = 0.0
+	_vt_btn.text = "Start the voice test"
+	_set_recording(false)
+	if not complete:
+		_vt_status.text = "Voice test stopped."
+		return
+	var lines := []
+	for i in _vt_stats.size():
+		var s: Dictionary = _vt_stats[i]
+		var who := "Mic %d: " % (i + 1) if _vt_stats.size() > 1 else ""
+		if s.sound < 10:
+			lines.append(who + "almost nothing above the noise gate. Raise Mic sensitivity or lower the noise gate, and check the input.")
+			continue
+		var share: float = float(s.note) / s.sound
+		lines.append(who + "a clear note %d %% of the time you sang (level %d dB, clarity %d %%)." % [
+				int(round(share * 100.0)), int(round(s.db / s.sound)), int(round(s.conf / s.sound * 100.0))])
+		if share < 0.5:
+			lines.append("That is low: try singing closer to the mic, and turn off noise suppression or voice effects for this mic in Windows or the headset's app.")
+	var saved := _save_recordings()
+	if saved != "":
+		lines.append("Recording saved: " + saved)
+	_vt_status.text = "\n".join(lines)
+
+
+func _set_recording(on: bool) -> void:
+	mic._dsp_lock.lock()
+	for v in mic.voices:
+		v.recording_on = on
+		if on:
+			v.recording = PackedFloat32Array()
+	mic._dsp_lock.unlock()
+
+
+func _save_recordings() -> String:
+	## Writes each mic's analysed signal as a 16-bit WAV next to settings.cfg.
+	var paths := []
+	mic._dsp_lock.lock()
+	for i in mic.voices.size():
+		var xs: PackedFloat32Array = mic.voices[i].recording
+		if xs.is_empty():
+			continue
+		var data := PackedByteArray()
+		data.resize(xs.size() * 2)
+		for k in xs.size():
+			data.encode_s16(k * 2, int(clampf(xs[k], -1.0, 1.0) * 32767.0))
+		var wav := AudioStreamWAV.new()
+		wav.format = AudioStreamWAV.FORMAT_16_BITS
+		wav.mix_rate = int(mic.analysis_rate())
+		wav.stereo = false
+		wav.data = data
+		var path := ProjectSettings.globalize_path("user://mic-test-%d.wav" % (i + 1))
+		if wav.save_to_wav(path) == OK:
+			paths.append(path)
+		mic.voices[i].recording = PackedFloat32Array()
+	mic._dsp_lock.unlock()
+	return ", ".join(paths)
 
 
 func _save() -> void:

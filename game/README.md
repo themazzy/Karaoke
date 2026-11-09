@@ -41,16 +41,10 @@ Compatibility renderer instead of Forward+.
 ## Singing
 
 - Notes scroll from right to left towards your pointer, a third of the way in;
-  higher notes are higher up. The pitch scale stays fixed throughout the song.
-  The trail behind the pointer is your voice; hit parts of a note light up.
-  Larger rounded note bars contain their sung syllables, with the complete current
-  lyric line below and the next line preview in solo play. Very short bars
-  omit their small label; longer labels shrink or truncate to stay inside the
-  correct musical duration. Held-syllable markers are not shown as words.
-  Syllables and held notes in one word form a single filled body with solid
-  angled bridges from each bar's end to the next bar's beginning. The middle
-  of each syllable bar stays flat. Rounded ends and small gaps separate words.
-  Note timings stay exact.
+  higher notes are higher up. Each note is its own rounded bar; the pitch scale
+  fits the current and next line and glides when the line changes. The trail
+  behind the pointer is your voice; hit parts of a note light up. The words are
+  in the lyric line below, with the next line shown under it in solo play.
 - Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
 - Gold notes are worth double, grey notes are freestyle (not scored),
   purple rap notes only need a voice.
@@ -67,8 +61,11 @@ Compatibility renderer instead of Forward+.
   that chart was timed to, so the lyrics fit from the start. Links and files still work.
 - Lyrics fill with colour smoothly through each syllable as it is sung.
 - An arrow per singer stays a third of the way from the left and moves up and
-  down with your pitch. It starts grey in the middle, turns white when voice is
-  detected, and stays grey at your last pitch while you are quiet.
+  down with your pitch. It is grey while you are quiet and lights up in your
+  colour, with a glow, while your voice is detected (it stays lit through short
+  gaps such as consonants).
+- If the pointer rarely lights up, use Settings → Calibration → **Test my voice**:
+  it shows how often a clear note is found and saves the recording.
 - If hits seem to register late, raise **Mic delay** in Settings (or press
   Settings → Calibration); lower it if early.
 

@@ -41,11 +41,13 @@ Compatibility renderer instead of Forward+.
 ## Singing
 
 - Notes scroll from right to left towards your pointer, a third of the way in;
-  higher notes are higher up. Each note is its own rounded bar; the pitch scale
-  fits the current and next line and glides when the line changes. The trail
-  behind the pointer is your voice; hit parts of a note light up. The words are
-  in the lyric line below, with the next line shown under it in solo play.
-- Any octave counts. Tolerance is ±1.5 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
+  higher notes are higher up. The pitch scale stays fixed for the whole song.
+  Each syllable is written inside its note, and the syllables of one word are
+  joined into one shape; the full lyric line is shown below. The trail behind
+  the pointer is your voice; hit parts of a note light up.
+- Scoring is forgiving: a gap in detection shorter than 0.2 s (a consonant or
+  breath) keeps your last pitch.
+- Any octave counts. Tolerance is ±2 semitones on Easy, ±1 on Normal, ±0.5 on Hard.
 - Gold notes are worth double, grey notes are freestyle (not scored),
   purple rap notes only need a voice.
 - **← / →** skip back or forward 5 s (hold to keep skipping). Notes you skip

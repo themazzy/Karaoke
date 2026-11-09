@@ -10,7 +10,7 @@ extends RefCounted
 
 const NOTE_POINTS := 9000.0
 const LINE_POINTS := 1000.0
-const TOLERANCE := [1.5, 1.0, 0.5]  # semitones, by difficulty
+const TOLERANCE := [2.0, 1.0, 0.5]  # semitones, by difficulty
 
 var tolerance := 1.0
 var lines: Array = []

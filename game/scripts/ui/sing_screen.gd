@@ -17,6 +17,8 @@ const SKIP_S := 5.0
 const SEEK_REPEAT_MS := 250
 ## How long the pointer stays lit after the last detected pitch.
 const POINTER_HOLD_MS := 250
+## Gaps in detection shorter than this keep the last pitch for scoring.
+const SCORE_HOLD_MS := 200
 
 var app  # main.gd
 var song: SongMap
@@ -289,6 +291,14 @@ func _process(delta: float) -> void:
 		var display_sung: float = voice.display_midi
 		# Each mic has its own delay (another device, another path).
 		var t: float = chart_t - Settings.player_delay(p.voice) - mic.window_ms * 0.5
+		# Short gaps in detection (consonants, breaths, a missed reading) keep
+		# the last sung pitch, so a short syllable is not lost to one reading.
+		var wall := Time.get_ticks_msec()
+		if is_finite(sung):
+			p["held_midi"] = sung
+			p["held_at"] = wall
+		elif wall - int(p.get("held_at", -100000)) <= SCORE_HOLD_MS:
+			sung = p.get("held_midi", NAN)
 		p.scorer.feed(t, sung)
 		p.pointer["score_ms"] = t
 		var lane: Dictionary = p.lane
@@ -488,6 +498,7 @@ func skip(seconds: float) -> void:
 		var t: float = chart_t - Settings.player_delay(p.voice) - app.mic.window_ms * 0.5
 		p.scorer.rewind(t)
 		p.trail.clear()
+		p.erase("held_midi")
 		p.pointer.now = NAN
 	for lane in lanes:
 		lane.hint = 0

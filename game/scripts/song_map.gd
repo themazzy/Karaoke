@@ -23,6 +23,7 @@ var parts: Array = []
 var part := 0
 ## Where the chart came from, e.g. "usdb:1234", "lrclib:...", "whisper".
 var lyrics_source := ""
+var processing := ""  # "low-spec": imported without AI (original mix only)
 var error := ""
 
 
@@ -65,6 +66,7 @@ func _read(data: Dictionary) -> void:
 	duration_ms = int(meta.get("duration_ms", 0))
 	cover_file = str(meta.get("cover", ""))
 	lyrics_source = str(meta.get("lyrics_source", ""))
+	processing = str(meta.get("processing", ""))
 	audio = data.get("audio", {})
 	offset_ms = int(audio.get("offset_ms", 0))
 	var video = data.get("video")

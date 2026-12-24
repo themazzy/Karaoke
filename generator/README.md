@@ -30,7 +30,26 @@ uv run karaoke-gen doctor   # should end with "problems: none found"
 Reinstalling the `ml` extra later swaps PyTorch back to the CPU build; `doctor` flags this and
 prints the fix.
 
-Without a GPU it still works, just slower: separation uses an ONNX model and alignment runs
+## Low-spec install (any PC, no graphics card)
+
+For a weak PC, skip the `ml` extra entirely: no PyTorch, no model downloads (about 8 GB less).
+
+```
+cd generator
+uv venv
+uv pip install -e ".[youtube]"
+uv run karaoke-gen doctor   # reports that only the Low-spec mode works, which is expected
+```
+
+Then choose **Low-spec** in the game under Settings > Importing > Import processing (or pass
+`--light` to `import`). Low-spec imports use only hand-made [USDB](https://usdb.animux.de)
+charts (USDB login needed) and download the video the chart was timed to, so search by song
+name on the Import screen. There is no vocal separation, pitch analysis or speech
+recognition: the chart keeps its own timing, the game plays the original mix with the singer,
+and songs without a USDB chart cannot be imported. An import takes about as long as the
+download plus the background video encode.
+
+Without a GPU the full mode still works, just slower: separation uses an ONNX model and alignment runs
 on the CPU. `pip install -e ".[lite]"` adds pYIN pitch detection when PyTorch is not installed.
 
 The first import downloads model weights (separation about 600 MB, alignment about 1.2 GB per

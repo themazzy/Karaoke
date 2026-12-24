@@ -35,6 +35,7 @@ def _cmd_import(args, argv: list[str]) -> int:
         pitch_method=args.pitch,
         aligner=args.aligner,
         device=args.device,
+        light=args.light,
         ultrastar=not args.no_ultrastar,
         usdb=not args.no_usdb,
         usdb_id=args.usdb_id,
@@ -45,7 +46,9 @@ def _cmd_import(args, argv: list[str]) -> int:
     except ImportError as e:
         log.exception("missing dependency")
         p.error(f"missing dependency ({e.name}); install the ML extra: "
-                "pip install 'karaoke-gen[ml]' (see generator/README.md)", log=str(log_path))
+                "pip install 'karaoke-gen[ml]' (see generator/README.md), or on a PC without "
+                "it choose Low-spec in Settings > Importing > Import processing",
+                log=str(log_path))
         _failure_hint(args, log_path)
         return 2
     except Exception as e:  # report every failure to the game as an event
@@ -150,6 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--aligner", choices=["auto", "whisperx", "voicing"], default="auto")
     imp.add_argument("--device", choices=["cpu", "cuda"], default=None,
                      help="processing device (default: cuda when available, else cpu)")
+    imp.add_argument("--light", action="store_true",
+                     help="low-spec mode: no machine learning (no GPU, PyTorch not needed); "
+                          "imports only songs with a USDB chart and keeps the original mix")
     imp.add_argument("--no-ultrastar", action="store_true", help="do not write song.txt")
     imp.add_argument("--force", nargs="*", metavar="STEP",
                      choices=["decode", "separate", "pitch", "align", "encode"],

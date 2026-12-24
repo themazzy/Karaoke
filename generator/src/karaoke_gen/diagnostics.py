@@ -125,9 +125,17 @@ def problems(report: dict) -> list[str]:
         out.append("FFmpeg is not on PATH: nothing can be imported.")
     elif not tools.get("libvorbis") or not tools.get("libtheora"):
         out.append("This FFmpeg build lacks libvorbis or libtheora: use a full build.")
-    if pk["audio-separator"] == "missing":
+    no_ml = pk["audio-separator"] == "missing" and pk["torch"] == "missing"
+    if no_ml:
+        # A low-spec install: fine for Low-spec import mode, which uses neither.
+        out.append("No machine-learning packages (audio-separator, PyTorch): only the Low-spec "
+                   "import mode works (USDB charts, original mix). Install the ml extra for "
+                   "the CPU and GPU modes.")
+    elif pk["audio-separator"] == "missing":
         out.append("audio-separator missing: vocal separation will fail (install the ml extra).")
-    if pk["torch"] == "missing":
+    if no_ml:
+        pass  # said above
+    elif pk["torch"] == "missing":
         out.append("PyTorch missing: install it with CUDA before the ml extra (see README).")
     elif not gpu.get("cuda_available"):
         if tools.get("nvidia-smi") and "+cu" not in pk["torch"]:
@@ -142,9 +150,9 @@ def problems(report: dict) -> list[str]:
         out.append("Both onnxruntime and onnxruntime-gpu are installed; separation may silently "
                    "run on the CPU. Fix: uv pip uninstall onnxruntime && "
                    "uv pip install --reinstall onnxruntime-gpu")
-    if pk["torchcrepe"] == "missing" and pk["librosa"] == "missing":
+    if not no_ml and pk["torchcrepe"] == "missing" and pk["librosa"] == "missing":
         out.append("No pitch detector: install the ml extra (torchcrepe) or lite (librosa).")
-    if pk["whisperx"] == "missing":
+    if not no_ml and pk["whisperx"] == "missing":
         out.append("WhisperX missing: lyrics timing falls back to the less precise method.")
     if pk["yt-dlp"] == "missing" and not tools.get("yt-dlp (PATH)"):
         out.append("yt-dlp missing: YouTube links will fail.")

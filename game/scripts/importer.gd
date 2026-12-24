@@ -34,6 +34,9 @@ static func command_for(source: String) -> Array:
 		"--out", Settings.songs_dir, "--json", "--device",
 		"cuda" if Settings.import_device == "cuda" else "cpu",
 	]
+	if Settings.import_device == "light":
+		# No separation, pitch model or speech recognition: runs on any PC.
+		args.append("--light")
 	if not Settings.use_usdb:
 		args.append("--no-usdb")
 	return [Settings.uv_command, args]

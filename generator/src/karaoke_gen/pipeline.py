@@ -43,6 +43,10 @@ class ImportOptions:
     pitch_method: str = "auto"  # auto | crepe | pyin
     aligner: str = "auto"  # auto | whisperx | voicing
     device: str | None = None  # None: cuda when available
+    # Low-spec mode: no machine learning at all (no separation, pitch model or
+    # speech recognition). Only songs with a hand-made USDB chart import; the
+    # game plays the original mix.
+    light: bool = False
     ultrastar: bool = True
     usdb: bool = True  # look for a hand-made chart on USDB first (needs a login)
     usdb_id: int | None = None  # use this USDB chart
@@ -144,6 +148,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     artist = opt.artist or tags.get("artist") or "Unknown artist"
     title = opt.title or tags.get("title") or src.stem
     song_dir = opt.out_dir / safe_name(f"{artist} - {title}")
+    new_song_dir = not song_dir.exists()
     cache = song_dir / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
     for f in staging.iterdir():
@@ -162,6 +167,10 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # 2b. A hand-made chart from USDB replaces lyrics, alignment and charting.
     usdb_chart, usdb_hit_id = _usdb_chart(opt, artist, title, cache, p, src)
+    if opt.light and usdb_chart is None:
+        if new_song_dir and not (song_dir / "song.json").exists():
+            shutil.rmtree(song_dir, ignore_errors=True)  # only the download we just made
+        raise RuntimeError(_light_needs_usdb(opt, artist, title))
 
     # A redone step invalidates every step that consumes its output.
     upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
@@ -214,6 +223,18 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     # The video needs only the source: encode it alongside the GPU steps.
     video_job = _start_video(src, song_dir, cached, force)
     log.info("source %s, fingerprint %s, duration %.1f s", src, fingerprint, duration_s)
+
+    if opt.light:
+        p.step("separate", "skipped (low-spec mode)", cached=True)
+        p.step("pitch", "skipped (low-spec mode)", cached=True)
+        mismatch = _usdb_recording_mismatch(usdb_chart, duration_s, None, opt.source)
+        if mismatch:
+            p.warn(f"USDB chart #{usdb_hit_id} may use another recording ({mismatch}); "
+                   "low-spec mode cannot correct this, check the timing in the game")
+        return _finish_usdb(opt, p, usdb_chart, usdb_hit_id, song_dir, src, yt, tags, artist,
+                            title, duration_s, None, None, original_wav,
+                            cache / "instrumental.wav", cache / "vocals.wav", cached, force,
+                            video_job)
 
     # 4. Separate
     vocals_wav, inst_wav = cache / "vocals.wav", cache / "instrumental.wav"
@@ -420,6 +441,8 @@ def _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p,
                       ("vocals", vocals_wav)):
         ogg = song_dir / f"{name}.ogg"
         if not cached("encode", ogg):
+            if name != "original" and not wav.exists():
+                continue  # low-spec mode separates nothing: the game plays the original
             media.to_ogg(wav, ogg)
         audio[name] = ogg.name
     audio["offset_ms"] = 0
@@ -518,14 +541,15 @@ def _usdb_chart(opt: ImportOptions, artist: str, title: str, cache: Path, p: Pro
 
 
 def _usdb_recording_mismatch(chart: SongMap, duration_s: float,
-                             fit: tuple[int, float, float], source: str) -> str | None:
+                             fit: tuple[int, float, float] | None, source: str) -> str | None:
     """Reject obvious recording/version mismatches in automatic chart lookup.
 
     A title/main-artist match does not distinguish a radio edit from an extended
     remix or a version with an extra singer. A constant shift cannot fix that.
     Explicitly selected charts are still kept, with this reason shown as a warning.
+    `fit` None (low-spec mode, no pitch curve) checks only the length.
     """
-    shift, best, unshifted = fit
+    shift, best, unshifted = fit if fit is not None else (0, 1.0, 1.0)
     applied = shift if best >= 0.2 and best >= unshifted + 0.03 else 0
     duration_ms = int(duration_s * 1000)
     notes = [n for tr in chart.tracks for n in tr.notes()]
@@ -540,31 +564,38 @@ def _usdb_recording_mismatch(chart: SongMap, duration_s: float,
     original_videos = usdb.youtube_ids(f"#VIDEO:{video_tag}") if video_tag else []
     same_video = youtube.video_key(source) in {f"youtube:{vid}" for vid in original_videos}
     pitched_ms = sum(n.d for n in notes if n.type in ("normal", "golden"))
-    if not same_video and pitched_ms >= 2000 and best < 0.4:
+    if fit is not None and not same_video and pitched_ms >= 2000 and best < 0.4:
         return f"only {best:.0%} of pitched note time matches the singer"
     return None
 
 
 def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path, yt, tags,
-                 artist: str, title: str, duration_s: float, curve, pitch_file: Path,
+                 artist: str, title: str, duration_s: float, curve, pitch_file: Path | None,
                  original_wav: Path, inst_wav: Path, vocals_wav: Path, cached, force,
                  video_job: _Job | None = None,
                  chart_fit: tuple[int, float, float] | None = None) -> Path:
-    """Lines a USDB chart up with the imported recording and writes the song."""
+    """Lines a USDB chart up with the imported recording and writes the song.
+    `curve` None (low-spec mode) keeps the chart's own timing, which fits the
+    video the chart names."""
     p.step("lyrics", f"from USDB chart #{song_id}", cached=True)
-    p.step("align", "matching the chart to this recording")
-    notes = [(n.t, n.d, n.pitch, n.type) for tr in chart.tracks for n in tr.notes()]
-    shift, best, unshifted = (chart_fit if chart_fit is not None else
-                             usdb.align_offset(notes, curve.hz, curve.confidence, curve.hop_ms))
-    if best >= 0.2 and best >= unshifted + 0.03:
-        applied = shift
-    else:
+    if curve is None:
+        p.step("align", "kept the chart's own timing (low-spec mode)", cached=True)
         applied = 0
-    if best < 0.2:
-        p.warn(f"the USDB chart matches this recording poorly ({best:.0%} of notes); "
-               "check the timing in the game")
-    p.info(f"chart shifted by {applied} ms ({best:.0%} of note time matches the singer)",
-           shift_ms=applied, match=round(best, 3))
+    else:
+        p.step("align", "matching the chart to this recording")
+        notes = [(n.t, n.d, n.pitch, n.type) for tr in chart.tracks for n in tr.notes()]
+        shift, best, unshifted = (chart_fit if chart_fit is not None else
+                                 usdb.align_offset(notes, curve.hz, curve.confidence,
+                                                   curve.hop_ms))
+        if best >= 0.2 and best >= unshifted + 0.03:
+            applied = shift
+        else:
+            applied = 0
+        if best < 0.2:
+            p.warn(f"the USDB chart matches this recording poorly ({best:.0%} of notes); "
+                   "check the timing in the game")
+        p.info(f"chart shifted by {applied} ms ({best:.0%} of note time matches the singer)",
+               shift_ms=applied, match=round(best, 3))
     for tr in chart.tracks:
         for line in tr.lines:
             line.start_ms += applied
@@ -579,6 +610,7 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
         "duration_ms": int(duration_s * 1000),
         "source": "youtube" if yt else "file", "lyrics_source": f"usdb:{song_id}",
         "usdb_id": song_id, "generator": f"karaoke-gen {__version__}",
+        "processing": "low-spec" if curve is None else None,
     }
     if yt:
         meta["url"] = yt.info.get("webpage_url", opt.source)
@@ -588,8 +620,9 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
     song = SongMap(
         meta={k: v for k, v in meta.items() if v not in (None, "")},
         audio=audio, tracks=chart.tracks,
-        pitch_curve={"file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
-                     "layout": "f32le hz,confidence"},
+        pitch_curve=None if curve is None else {
+            "file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
+            "layout": "f32le hz,confidence"},
         video=video,
     )
     problems = song.validate()
@@ -603,6 +636,17 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
     p.done(str(song_dir), lines=lines, notes=notes_n, problems=len(problems),
            parts=len(song.tracks))
     return song_dir
+
+
+def _light_needs_usdb(opt: ImportOptions, artist: str, title: str) -> str:
+    switch = "or set Settings > Importing > Import processing to CPU or GPU to generate a chart."
+    if opt.offline or not opt.usdb:
+        return "Low-spec mode imports only songs with a USDB chart; turn USDB lookups on, " + switch
+    if usdb.credentials() is None:
+        return ("Low-spec mode imports only songs with a USDB chart: add your USDB login in "
+                "Settings > Importing, " + switch)
+    return (f"Low-spec mode imports only songs with a USDB chart, and USDB has none for "
+            f"{artist} - {title}. Search by song name on the Import screen to pick one, " + switch)
 
 
 _LANGS = {"czech": "cs", "english": "en", "german": "de", "slovak": "sk", "polish": "pl",

@@ -10,7 +10,19 @@ static func run(check: Callable) -> void:
 	Settings.import_device = "cuda"
 	args = Importer.command_for("song.wav")[1]
 	check.call(args[args.find("--device") + 1] == "cuda", "GPU imports are passed to the generator")
+	check.call(not args.has("--light"), "only low-spec imports ask for low-spec mode")
+	Settings.import_device = "light"
+	args = Importer.command_for("song.wav")[1]
+	check.call(args.has("--light") and args[args.find("--device") + 1] == "cpu",
+		"low-spec imports run without AI on the CPU")
+	Settings.import_device = "cuda"
 	Settings.path = "user://test_device_settings.cfg"
+	Settings.import_device = "light"
+	Settings.save_settings()
+	Settings.import_device = "cuda"
+	Settings.load_settings()
+	check.call(Settings.import_device == "light", "the low-spec choice is saved")
+	Settings.import_device = "cuda"
 	Settings.save_settings()
 	Settings.import_device = "cpu"
 	Settings.load_settings()

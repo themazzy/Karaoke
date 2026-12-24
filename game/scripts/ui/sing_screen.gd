@@ -156,7 +156,10 @@ func _ready() -> void:
 	var music_path := song.file("instrumental")
 	if music_path == "":
 		music_path = song.file("original")
-		_show_hint("No instrumental track found, playing the original mix.", 6.0)
+		if song.processing == "low-spec":
+			_show_hint("Low-spec import: playing the original mix.", 4.0)
+		else:
+			_show_hint("No instrumental track found, playing the original mix.", 6.0)
 	if music_path == "":
 		_fail("This song has no audio files. Import it again.")
 		return

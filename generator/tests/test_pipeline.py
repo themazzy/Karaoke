@@ -618,3 +618,62 @@ def test_usdb_search_command(monkeypatch, capsys):
     assert [h["song_id"] for h in ev["hits"]] == [2, 1]
     monkeypatch.delenv("USDB_USER")
     assert cli.main(["usdb-search", "x"]) == 1
+
+
+def _no_ml(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("low-spec mode must not run a machine-learning step")
+
+    monkeypatch.setattr(separate, "separate", boom)
+    monkeypatch.setattr(pitch, "extract", boom)
+
+
+def test_light_import_uses_usdb_chart_without_ml(tmp_path, monkeypatch, capsys):
+    from karaoke_gen import usdb, youtube
+
+    _no_ml(monkeypatch)
+    src = tmp_path / "s.wav"
+    _tone(src)
+    txt = ("#TITLE:Song\n#ARTIST:Band\n#VIDEO:v=aaaaaaaaaaa\n#BPM:300\n#GAP:1000\n"
+           ": 0 8 60 la\n: 10 8 62 la\nE\n")
+
+    class Client:
+        def __init__(self, user, password):
+            pass
+
+        def get_txt(self, song_id):
+            return txt
+
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+        workdir.mkdir(parents=True, exist_ok=True)
+        media = workdir / "source.wav"
+        shutil.copy(src, media)
+        return youtube.Download(media, {"webpage_url": url, "duration": 8}, {}, set())
+
+    monkeypatch.setenv("USDB_USER", "u")
+    monkeypatch.setenv("USDB_PASSWORD", "p")
+    monkeypatch.setattr(usdb, "Client", Client)
+    monkeypatch.setattr(youtube, "download", fake_download)
+    out = tmp_path / "S"
+    assert cli.main(["import", "usdb:77", "--out", str(out), "--json", "--light"]) == 0
+    song_dir = out / "Band - Song"
+    song = json.loads((song_dir / "song.json").read_text(encoding="utf-8"))
+    assert song["meta"]["processing"] == "low-spec"
+    assert song["audio"]["original"] == "original.ogg"
+    assert "instrumental" not in song["audio"] and "vocals" not in song["audio"]
+    assert "pitch_curve" not in song
+    # The chart keeps its own timing: GAP 1000 ms, first note at beat 0.
+    assert SongMap.load(song_dir / "song.json").tracks[0].notes()[0].t == 1000
+
+
+def test_light_import_without_usdb_chart_fails_and_cleans_up(tmp_path, monkeypatch, capsys):
+    _no_ml(monkeypatch)
+    src = tmp_path / "in" / "song.flac"
+    src.parent.mkdir()
+    _tone(src)
+    out = tmp_path / "Songs"
+    assert cli.main(["import", str(src), "--out", str(out), "--json", "--light",
+                     "--offline"]) == 1
+    events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert "Low-spec mode" in events[-1]["message"]
+    assert not (out / "Testovací kapela - Píseň").exists()

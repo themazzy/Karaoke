@@ -298,8 +298,9 @@ func _build_importing(page: VBoxContainer) -> void:
 	_import_device = OptionButton.new()
 	_import_device.add_item("CPU (slower)")
 	_import_device.add_item("GPU (graphics card, faster)")
+	_import_device.add_item("Low-spec (no AI, USDB charts only)")
 	_import_device.size_flags_horizontal = SIZE_SHRINK_BEGIN
-	_field(c, "Import processing", "Use CPU only if imports fail with a graphics card or driver error.", _import_device)
+	_field(c, "Import processing", "Use CPU only if imports fail with a graphics card or driver error. Low-spec needs no graphics card: it imports only songs with a USDB chart and plays the original mix (singer included).", _import_device)
 	c = _card(page, "USDB charts")
 	_usdb = _toggle(c, "Use hand-made charts", "Look up usdb.animux.de first. Needs a free account.")
 	_usdb_user = LineEdit.new()
@@ -334,7 +335,7 @@ func open() -> void:
 	_gen.text = Settings.generator_dir
 	_songs.text = Settings.songs_dir
 	_uv.text = Settings.uv_command
-	_import_device.select(1 if Settings.import_device == "cuda" else 0)
+	_import_device.select({"cpu": 0, "cuda": 1, "light": 2}.get(Settings.import_device, 1))
 	_youtube_cookies.text = Settings.youtube_cookies_file
 	_usdb.button_pressed = Settings.use_usdb
 	_usdb_user.text = Settings.usdb_user
@@ -641,7 +642,7 @@ func _save() -> void:
 	Settings.songs_dir = _songs.text.strip_edges()
 	Settings.uv_command = _uv.text.strip_edges() if _uv.text.strip_edges() != "" else "uv"
 	Settings.youtube_cookies_file = _youtube_cookies.text.strip_edges()
-	Settings.import_device = "cuda" if _import_device.selected == 1 else "cpu"
+	Settings.import_device = ["cpu", "cuda", "light"][clampi(_import_device.selected, 0, 2)]
 	Settings.use_usdb = _usdb.button_pressed
 	Settings.usdb_user = _usdb_user.text.strip_edges()
 	Settings.usdb_password = _usdb_pass.text

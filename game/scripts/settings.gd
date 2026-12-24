@@ -15,7 +15,8 @@ var uv_command := "uv"
 ## Optional Netscape cookies.txt selected explicitly for YouTube sign-in.
 ## Only this path is stored; cookie contents stay in the private file.
 var youtube_cookies_file := ""
-## "cuda" (graphics card, default) or "cpu" (slower, for GPU or driver trouble).
+## "cuda" (graphics card, default), "cpu" (slower, for GPU or driver trouble)
+## or "light" (low-spec PC: no AI processing, USDB charts only, original mix).
 var import_device := "cuda"
 var difficulty := 1
 ## Player 1's input device (see player_devices); kept for older code.
@@ -83,7 +84,7 @@ func load_settings() -> void:
 	youtube_cookies_file = str(cfg.get_value("youtube", "cookies_file", ""))
 	# "processing" replaces the earlier "device" key, whose CPU default is not kept.
 	import_device = str(cfg.get_value("import", "processing", "cuda"))
-	if import_device not in ["cpu", "cuda"]:
+	if import_device not in ["cpu", "cuda", "light"]:
 		import_device = "cuda"
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)
 	var old_device: String = cfg.get_value("audio", "mic_device", "")

@@ -139,6 +139,12 @@ def _base_args() -> list[str]:
 BROWSERS = ("firefox", "edge", "chrome", "brave", "chromium", "opera", "vivaldi")
 
 
+def _needs_sign_in(proc: subprocess.CompletedProcess) -> bool:
+    lower = (proc.stderr or proc.stdout or "").casefold()
+    return any(hint in lower for hint in
+               ("not a bot", "sign in to confirm", "cookies are no longer valid"))
+
+
 def _raise_failure(proc: subprocess.CompletedProcess, action: str) -> None:
     detail = (proc.stderr or proc.stdout or "unknown error").strip()
     lower = detail.casefold()
@@ -223,6 +229,19 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
         "-o", out_tpl,
         url,
     ])
+    if proc.returncode != 0 and not _needs_sign_in(proc):
+        # Video streams are rate-limited (HTTP 429) far more often than the
+        # single audio stream; the song still works without a background video.
+        log.warning("video download failed, trying audio only: %s",
+                    (proc.stderr.strip().splitlines() or ["unknown error"])[-1])
+        for f in workdir.glob("source.*"):
+            f.unlink(missing_ok=True)
+        proc = _run(base + [
+            "-f", "bestaudio[ext=m4a]/140/bestaudio/b",
+            "--write-info-json",
+            "-o", out_tpl,
+            url,
+        ])
     if proc.returncode != 0:
         _raise_failure(proc, "YouTube download")
     info = json.loads((workdir / "source.info.json").read_text(encoding="utf-8"))

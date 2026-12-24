@@ -314,6 +314,28 @@ def test_subtitle_failure_does_not_stop_youtube_download(tmp_path, monkeypatch):
     assert not any("[" in x for x in langs)  # no patterns: yt-dlp ignores case
 
 
+def test_rate_limited_video_falls_back_to_audio_only(tmp_path, monkeypatch):
+    from karaoke_gen import youtube
+
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if "--skip-download" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "--merge-output-format" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "ERROR: HTTP Error 429: Too Many")
+        (tmp_path / "source.info.json").write_text('{"title": "A - B"}', encoding="utf-8")
+        (tmp_path / "source.m4a").write_bytes(b"")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(youtube, "_run", fake_run)
+    monkeypatch.setattr(youtube, "_ytdlp_cmd", lambda: ["yt-dlp"])
+    dl = youtube.download("https://youtu.be/x", tmp_path)
+    assert dl.media.name == "source.m4a"
+    assert calls[1][calls[1].index("-f") + 1].startswith("bestaudio")
+
+
 def test_creator_subtitles_win_over_auto_captions(tmp_path):
     from karaoke_gen.youtube import _pick_subtitles
 

@@ -39,7 +39,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/tools" "$STAGE/generator"
 
 # The game, with the pack embedded in the .exe.
-cp "$HERE/export_presets.cfg" "$REPO/game/export_presets.cfg"
+cp "$HERE/windows_export_presets.cfg" "$REPO/game/export_presets.cfg"
 trap 'rm -f "$REPO/game/export_presets.cfg"' EXIT
 "$GODOT" --headless --path "$REPO/game" --import >/dev/null 2>&1 || true
 "$GODOT" --headless --path "$REPO/game" --export-release "Windows Desktop" "$STAGE/Karaoke.exe"

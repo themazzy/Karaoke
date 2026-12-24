@@ -11,6 +11,9 @@ var outline_color := Color(0, 0, 0, 0.85)
 var outline_size := 12
 ## Draw the fill (current line) or just the text (next line).
 var wipe := true
+## Draw freestyle syllables at full brightness (lyrics-only songs, where
+## every syllable is freestyle).
+var dim_freestyle := true
 
 var _notes: Array = []  # the line's notes: {t, d, text, type}
 var _time := -INF
@@ -143,7 +146,7 @@ func _draw_text(color: Color, outline: bool, on: CanvasItem = self) -> void:
 		if outline and outline_size > 0:
 			on.draw_string_outline(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, _size, outline_size, outline_color)
 		var col := color
-		if _notes[i].type == "freestyle":
+		if dim_freestyle and _notes[i].type == "freestyle":
 			col = Color(color, color.a * 0.6)
 		on.draw_string(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, _size, col)
 		x += _widths[i]

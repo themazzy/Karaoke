@@ -300,7 +300,7 @@ func _build_importing(page: VBoxContainer) -> void:
 	_import_device.add_item("GPU (graphics card, faster)")
 	_import_device.add_item("Low-spec (no AI, USDB charts only)")
 	_import_device.size_flags_horizontal = SIZE_SHRINK_BEGIN
-	_field(c, "Import processing", "Use CPU only if imports fail with a graphics card or driver error. Low-spec needs no graphics card: it imports only songs with a USDB chart and plays the original mix (singer included).", _import_device)
+	_field(c, "Import processing", "Use CPU only if imports fail with a graphics card or driver error. Low-spec needs no graphics card: it plays the original mix (singer included) with a USDB chart, or with timed lyrics only (no notes or score) when USDB has none.", _import_device)
 	c = _card(page, "USDB charts")
 	_usdb = _toggle(c, "Use hand-made charts", "Look up usdb.animux.de first. Needs a free account.")
 	_usdb_user = LineEdit.new()

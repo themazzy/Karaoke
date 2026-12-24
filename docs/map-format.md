@@ -26,6 +26,8 @@ Songs/Artist - Title/
 | `meta.source` | string | `file`, `youtube` or `ultrastar` |
 | `meta.lyrics_source` | string | Where the lyrics came from, e.g. `lrclib:123:synced`, `file:song.lrc`, `whisper` |
 | `meta.cover` | string | Cover image file name |
+| `meta.processing` | string | `low-spec` when imported without AI (original mix only) |
+| `meta.lyrics_only` | bool | Timed lyrics without a note chart: every note is `freestyle`, the game shows no notes or score |
 | `audio.original` / `instrumental` / `vocals` | string | Ogg Vorbis file names |
 | `audio.offset_ms` | int | Added to every note time; per-song manual sync fix |
 | `video.file`, `video.offset_ms` | string, int | Background video and its offset to the audio |

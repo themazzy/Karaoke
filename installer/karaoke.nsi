@@ -27,7 +27,7 @@ VIAddVersionKey "ProductName" "Karaoke (low-spec)"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Karaoke low-spec installer"
 
-!define MUI_WELCOMEPAGE_TEXT "This installs the Karaoke game for PCs without a strong graphics card.$\r$\n$\r$\nSongs are imported from hand-made USDB charts (a free usdb.animux.de account is needed; enter it in Settings). The installer downloads Python and the song importer (about 150 MB), so stay online.$\r$\n$\r$\nSongs are kept in Documents\Karaoke Songs."
+!define MUI_WELCOMEPAGE_TEXT "This installs the Karaoke game for PCs without a strong graphics card.$\r$\n$\r$\nSongs are imported from hand-made USDB charts (a free usdb.animux.de account is needed; enter it in Settings), or with timed lyrics only when there is no chart. The installer downloads Python and the song importer (about 150 MB), so stay online.$\r$\n$\r$\nSongs are kept in Documents\Karaoke Songs."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Karaoke.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Karaoke"
 !insertmacro MUI_PAGE_WELCOME

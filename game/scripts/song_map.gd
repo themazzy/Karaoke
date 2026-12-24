@@ -24,6 +24,9 @@ var part := 0
 ## Where the chart came from, e.g. "usdb:1234", "lrclib:...", "whisper".
 var lyrics_source := ""
 var processing := ""  # "low-spec": imported without AI (original mix only)
+## Timed lyrics without a note chart (low-spec import with no USDB chart):
+## shown and wiped in time, never scored.
+var lyrics_only := false
 var error := ""
 
 
@@ -67,6 +70,7 @@ func _read(data: Dictionary) -> void:
 	cover_file = str(meta.get("cover", ""))
 	lyrics_source = str(meta.get("lyrics_source", ""))
 	processing = str(meta.get("processing", ""))
+	lyrics_only = bool(meta.get("lyrics_only", false))
 	audio = data.get("audio", {})
 	offset_ms = int(audio.get("offset_ms", 0))
 	var video = data.get("video")

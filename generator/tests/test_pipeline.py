@@ -677,3 +677,63 @@ def test_light_import_without_usdb_chart_fails_and_cleans_up(tmp_path, monkeypat
     events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
     assert "Low-spec mode" in events[-1]["message"]
     assert not (out / "Testovací kapela - Píseň").exists()
+
+
+def test_light_import_without_chart_uses_timed_lyrics(tmp_path, monkeypatch, capsys):
+    _no_ml(monkeypatch)
+    src = tmp_path / "in" / "song.flac"
+    src.parent.mkdir()
+    _tone(src)
+    src.with_suffix(".lrc").write_text("[00:01.00]Raz dva\n[00:03.50]Tři čtyři\n",
+                                       encoding="utf-8")
+    out = tmp_path / "Songs"
+    assert cli.main(["import", str(src), "--out", str(out), "--json", "--light",
+                     "--offline"]) == 0
+    song_dir = next(d for d in out.iterdir() if d.is_dir() and not d.name.startswith("."))
+    data = json.loads((song_dir / "song.json").read_text(encoding="utf-8"))
+    assert data["meta"]["lyrics_only"] is True and data["meta"]["processing"] == "low-spec"
+    assert data["meta"]["lyrics_source"] == "file:song.lrc"
+    notes = SongMap.load(song_dir / "song.json").tracks[0].notes()
+    assert {n.type for n in notes} == {"freestyle"}
+    assert notes[0].t == 1000
+    assert "instrumental" not in data["audio"]
+
+
+def test_light_search_import_finds_lyrics_on_lrclib(tmp_path, monkeypatch, capsys):
+    from karaoke_gen import lrclib, youtube
+
+    _no_ml(monkeypatch)
+    src = tmp_path / "s.wav"
+    _tone(src)
+    searched = []
+
+    def fake_search(query):
+        searched.append(query)
+        return "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+        workdir.mkdir(parents=True, exist_ok=True)
+        media = workdir / "source.wav"
+        shutil.copy(src, media)
+        return youtube.Download(media, {"webpage_url": url, "duration": 8,
+                                        "title": "Kapela - Písnička (Official Audio)"}, {}, set())
+
+    asked = []
+
+    def fake_find(track, artist, album=None, duration_s=None):
+        asked.append((artist, track))
+        return lrclib.LrclibResult(5, track, artist, None, 8, None,
+                                   "[00:00.50]Jedna\n[00:02.00]Dvě\n", False)
+
+    monkeypatch.delenv("USDB_USER", raising=False)
+    monkeypatch.setattr(youtube, "search_url", fake_search)
+    monkeypatch.setattr(youtube, "download", fake_download)
+    monkeypatch.setattr(lrclib, "find", fake_find)
+    out = tmp_path / "S"
+    assert cli.main(["import", "search:Kapela - Písnička", "--out", str(out), "--json",
+                     "--light"]) == 0
+    assert searched == ["Kapela - Písnička"]
+    assert asked == [("Kapela", "Písnička")]
+    data = json.loads((out / "Kapela - Písnička" / "song.json").read_text(encoding="utf-8"))
+    assert data["meta"]["lyrics_source"] == "lrclib:5:synced"
+    assert data["meta"]["url"] == "https://www.youtube.com/watch?v=bbbbbbbbbbb"

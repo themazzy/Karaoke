@@ -83,7 +83,8 @@ def _base_args() -> list[str]:
         path = Path(cookies).expanduser()
         if not path.is_file():
             raise YouTubeError("YouTube cookies file not found. Select an existing cookies.txt "
-                               "in Settings → Importing → YouTube sign-in file, or clear that field.")
+                               "in Settings → Importing → YouTube sign-in file, "
+                               "or clear that field.")
         args += ["--cookies", str(path)]
     return args
 
@@ -95,7 +96,8 @@ def _raise_failure(proc: subprocess.CompletedProcess, action: str) -> None:
            ("not a bot", "sign in to confirm", "cookies are no longer valid")):
         if os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip():
             help_text = "YouTube rejected the saved sign-in. Export fresh YouTube cookies " \
-                        "and select the new cookies.txt in Settings → Importing → YouTube sign-in file."
+                        "and select the new cookies.txt in " \
+                        "Settings → Importing → YouTube sign-in file."
         else:
             help_text = "YouTube requires sign-in on this connection. Open the video in your " \
                         "browser, complete YouTube's sign-in/check, then select an exported " \

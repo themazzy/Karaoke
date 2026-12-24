@@ -17,7 +17,19 @@ import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import __version__, align, anchor, lrclib, media, pitch, separate, ultrastar, usdb, youtube
+from . import (
+    __version__,
+    align,
+    anchor,
+    lrclib,
+    lyrics_only,
+    media,
+    pitch,
+    separate,
+    ultrastar,
+    usdb,
+    youtube,
+)
 from .chart import SongMap, Track
 from .lyrics_text import LyricLine, looks_czech, parse_lrc, parse_plain, parse_subtitles
 from .notes import TimedLine, TimedSyllable, build_notes
@@ -105,10 +117,14 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     m = re.fullmatch(r"usdb:(\d+)", opt.source.strip(), re.I)
     if m:
         opt, usdb_txt, urls = _from_usdb(opt, int(m.group(1)), p)
+    query = re.fullmatch(r"search:(.+)", opt.source.strip(), re.I | re.S)
+    if query:
+        # A song name: the first YouTube result for it (low-spec lyrics-only imports).
+        opt, urls = _from_search(opt, query.group(1).strip())
 
     # 1. Source
     yt: youtube.Download | None = None
-    if youtube.is_url(urls[0]):
+    if youtube.is_url(urls[0]) or urls[0].startswith("ytsearch:"):
         sub_langs = (opt.lang,) if opt.lang else ("cs", "en")
         for k, url in enumerate(urls):
             try:
@@ -129,7 +145,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
                 p.warn(f"could not download {url} ({e}); trying another video")
                 for f in staging.iterdir():
                     f.unlink() if f.is_file() else shutil.rmtree(f, ignore_errors=True)
-        if m:
+        if m or query:
             opt = replace(opt, source=yt.info.get("webpage_url") or url)
         src = yt.media
     else:
@@ -167,10 +183,18 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
 
     # 2b. A hand-made chart from USDB replaces lyrics, alignment and charting.
     usdb_chart, usdb_hit_id = _usdb_chart(opt, artist, title, cache, p, src)
+    light_lyrics = None
     if opt.light and usdb_chart is None:
-        if new_song_dir and not (song_dir / "song.json").exists():
-            shutil.rmtree(song_dir, ignore_errors=True)  # only the download we just made
-        raise RuntimeError(_light_needs_usdb(opt, artist, title))
+        # No chart: line-timed lyrics, shown in time but not scored.
+        p.step("usdb", "no USDB chart; looking for timed lyrics")
+        light_lyrics = find_lyrics(opt, src, tags, yt, tags.get("duration_s") or 0, p)
+        if light_lyrics is None or not lyrics_only.is_timed(light_lyrics.lines):
+            if new_song_dir and not (song_dir / "song.json").exists():
+                shutil.rmtree(song_dir, ignore_errors=True)  # only the download we just made
+            raise RuntimeError(_light_needs_usdb(opt, artist, title,
+                                                 untimed=light_lyrics is not None))
+        p.info(f"lyrics only, from {light_lyrics.source}: no USDB chart, so the song is "
+               "shown with timed lyrics and not scored", lyrics_source=light_lyrics.source)
 
     # A redone step invalidates every step that consumes its output.
     upstream = {"separate": {"decode"}, "pitch": {"separate"}, "align": {"separate", "pitch"},
@@ -227,6 +251,10 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     if opt.light:
         p.step("separate", "skipped (low-spec mode)", cached=True)
         p.step("pitch", "skipped (low-spec mode)", cached=True)
+        if light_lyrics is not None:
+            return _finish_lyrics_only(opt, p, light_lyrics, song_dir, src, yt, tags, artist,
+                                       title, duration_s, original_wav, cached, force,
+                                       video_job)
         mismatch = _usdb_recording_mismatch(usdb_chart, duration_s, None, opt.source)
         if mismatch:
             p.warn(f"USDB chart #{usdb_hit_id} may use another recording ({mismatch}); "
@@ -612,6 +640,41 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
         "usdb_id": song_id, "generator": f"karaoke-gen {__version__}",
         "processing": "low-spec" if curve is None else None,
     }
+    pitch_curve = None if curve is None else {
+        "file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
+        "layout": "f32le hz,confidence"}
+    return _write_song(opt, p, song_dir, src, yt, tags, duration_s, meta, chart.tracks,
+                       pitch_curve, original_wav, inst_wav, vocals_wav, cached, force,
+                       video_job)
+
+
+def _finish_lyrics_only(opt, p, choice: LyricsChoice, song_dir: Path, src: Path, yt, tags,
+                        artist: str, title: str, duration_s: float, original_wav: Path,
+                        cached, force, video_job: _Job | None = None) -> Path:
+    """Low-spec import without a USDB chart: timed lyrics as unscored notes."""
+    lang = opt.lang or choice.language or tags.get("language") or (
+        "cs" if looks_czech(" ".join(x.text for x in choice.lines)) else "en")
+    p.step("lyrics", f"from {choice.source}", cached=True)
+    p.step("align", f"kept the line timing from {choice.source} (low-spec mode)", cached=True)
+    track = lyrics_only.build_track(choice.lines, lang, int(duration_s * 1000))
+    if not track.lines:
+        raise RuntimeError(f"the lyrics from {choice.source} have no usable timing")
+    p.step("chart", f"{len(track.lines)} lyric lines, not scored")
+    meta = {
+        "title": title, "artist": artist, "album": tags.get("album"), "language": lang,
+        "duration_ms": int(duration_s * 1000), "source": "youtube" if yt else "file",
+        "lyrics_source": choice.source, "generator": f"karaoke-gen {__version__}",
+        "processing": "low-spec", "lyrics_only": True,
+    }
+    cache = song_dir / ".cache"
+    return _write_song(opt, p, song_dir, src, yt, tags, duration_s, meta, [track], None,
+                       original_wav, cache / "instrumental.wav", cache / "vocals.wav", cached,
+                       force, video_job)
+
+
+def _write_song(opt, p, song_dir: Path, src: Path, yt, tags, duration_s: float, meta: dict,
+                tracks, pitch_curve, original_wav: Path, inst_wav: Path, vocals_wav: Path,
+                cached, force, video_job: _Job | None) -> Path:
     if yt:
         meta["url"] = yt.info.get("webpage_url", opt.source)
     audio, video = _encode(src, song_dir, original_wav, inst_wav, vocals_wav, cached, force, p,
@@ -619,11 +682,7 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
     _cover(song_dir, src, tags, video, duration_s, meta)
     song = SongMap(
         meta={k: v for k, v in meta.items() if v not in (None, "")},
-        audio=audio, tracks=chart.tracks,
-        pitch_curve=None if curve is None else {
-            "file": f".cache/{pitch_file.name}", "hop_ms": curve.hop_ms,
-            "layout": "f32le hz,confidence"},
-        video=video,
+        audio=audio, tracks=tracks, pitch_curve=pitch_curve, video=video,
     )
     problems = song.validate()
     for msg in problems[:10]:
@@ -638,15 +697,28 @@ def _finish_usdb(opt, p, chart: SongMap, song_id: int, song_dir: Path, src: Path
     return song_dir
 
 
-def _light_needs_usdb(opt: ImportOptions, artist: str, title: str) -> str:
+def _light_needs_usdb(opt: ImportOptions, artist: str, title: str,
+                      untimed: bool = False) -> str:
     switch = "or set Settings > Importing > Import processing to CPU or GPU to generate a chart."
-    if opt.offline or not opt.usdb:
-        return "Low-spec mode imports only songs with a USDB chart; turn USDB lookups on, " + switch
+    lyrics = ("only untimed lyrics were found" if untimed
+              else "no timed lyrics were found on LRCLIB or YouTube")
+    need = (f"Low-spec mode needs a USDB chart or timed lyrics, and for {artist} - {title} "
+            f"{lyrics}")
+    if opt.offline:
+        return need + ". Go online, " + switch
+    if not opt.usdb:
+        return need + ". Turn USDB lookups on, " + switch
     if usdb.credentials() is None:
-        return ("Low-spec mode imports only songs with a USDB chart: add your USDB login in "
-                "Settings > Importing, " + switch)
-    return (f"Low-spec mode imports only songs with a USDB chart, and USDB has none for "
-            f"{artist} - {title}. Search by song name on the Import screen to pick one, " + switch)
+        return need + ". Add your USDB login in Settings > Importing, " + switch
+    return need + ". Try another spelling of the artist and title, " + switch
+
+
+def _from_search(opt: ImportOptions, query: str):
+    """Options and the YouTube search for a song typed by name ("Artist - Title")."""
+    artist, sep, title = query.partition(" - ")
+    if sep and artist.strip() and title.strip():
+        opt = replace(opt, artist=opt.artist or artist.strip(), title=opt.title or title.strip())
+    return opt, [f"ytsearch:{query}"]
 
 
 _LANGS = {"czech": "cs", "english": "en", "german": "de", "slovak": "sk", "polish": "pl",

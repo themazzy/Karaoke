@@ -42,12 +42,18 @@ uv run karaoke-gen doctor   # reports that only the Low-spec mode works, which i
 ```
 
 Then choose **Low-spec** in the game under Settings > Importing > Import processing (or pass
-`--light` to `import`). Low-spec imports use only hand-made [USDB](https://usdb.animux.de)
+`--light` to `import`). Low-spec imports use hand-made [USDB](https://usdb.animux.de)
 charts (USDB login needed) and download the video the chart was timed to, so search by song
 name on the Import screen. There is no vocal separation, pitch analysis or speech
-recognition: the chart keeps its own timing, the game plays the original mix with the singer,
-and songs without a USDB chart cannot be imported. An import takes about as long as the
-download plus the background video encode.
+recognition: the chart keeps its own timing and the game plays the original mix with the
+singer. An import takes about as long as the download plus the background video encode.
+
+When USDB has no chart, a low-spec import becomes **lyrics only**: it takes line-timed
+lyrics (a sidecar `.lrc`, [LRCLIB](https://lrclib.net) synced lyrics or YouTube subtitles),
+splits each line's time over its syllables and writes them as freestyle notes with
+`meta.lyrics_only` set. The game shows and wipes them in time but draws no notes and gives no
+score. Searching a name with no USDB hit imports `search:<artist - title>`, the first YouTube
+result for it. Songs with only untimed lyrics still cannot be imported.
 
 Without a GPU the full mode still works, just slower: separation uses an ONNX model and alignment runs
 on the CPU. `pip install -e ".[lite]"` adds pYIN pitch detection when PyTorch is not installed.

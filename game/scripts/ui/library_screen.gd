@@ -621,6 +621,8 @@ func _add_chips(box: HBoxContainer, song: SongMap, compact: bool) -> void:
 		box.add_child(Main.chip("SOLO", Main.MUTED))
 	if song.lyrics_source.begins_with("usdb:"):
 		box.add_child(Main.chip("USDB" if compact else "USDB CHART", Main.ACCENT_2))
+	elif song.lyrics_only:
+		box.add_child(Main.chip("LYRICS" if compact else "LYRICS ONLY", Main.MUTED))
 	var best := Scores.best(song.dir)
 	if best >= 0:
 		box.add_child(Main.chip("★ %d" % best if compact else "BEST ★ %d" % best, Main.GOLD))
@@ -930,6 +932,12 @@ func _on_search_done(query: String, hits: Array, error: String) -> void:
 		_status.text = error
 		return
 	if hits.is_empty():
+		if Settings.import_device == "light":
+			# Low-spec: the song with timed lyrics from LRCLIB or YouTube, unscored.
+			_run_import("search:" + query)
+			if app.importer.running:
+				_status.text = "No chart for \"%s\" on USDB: importing it with timed lyrics only (no notes or score)." % query
+			return
 		_status.text = "No chart for \"%s\" on USDB. Paste a YouTube link to generate one." % query
 		return
 	_status.text = "%d chart(s) found: pick one." % hits.size()

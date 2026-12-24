@@ -121,6 +121,9 @@ func _ready() -> void:
 		hw.custom_minimum_size.y = 240 if two_lanes else 440
 		hw.size_flags_vertical = SIZE_EXPAND_FILL
 		box.add_child(hw)
+		if song.lyrics_only:
+			# No notes to sing to: the lyrics sit lower on an empty stage.
+			hw.modulate.a = 0.0
 		if two_lanes:
 			# Who sings this lane, and which part of the duet it is.
 			var who := " & ".join(lane.players.map(func(p): return p.name))
@@ -133,6 +136,8 @@ func _ready() -> void:
 			hw.add_child(tag)
 		lane.highway = hw
 		var fs := 60 if two_lanes else 84
+		if song.lyrics_only:
+			fs = 72 if two_lanes else 96
 		lane.now = _lyric_line(fs, true)
 		box.add_child(lane.now)
 		lane.next = _lyric_line(fs, false)
@@ -156,7 +161,9 @@ func _ready() -> void:
 	var music_path := song.file("instrumental")
 	if music_path == "":
 		music_path = song.file("original")
-		if song.processing == "low-spec":
+		if song.lyrics_only:
+			_show_hint("Lyrics only: no USDB chart for this song, so there are no notes or score.", 5.0)
+		elif song.processing == "low-spec":
 			_show_hint("Low-spec import: playing the original mix.", 4.0)
 		else:
 			_show_hint("No instrumental track found, playing the original mix.", 6.0)
@@ -203,6 +210,7 @@ func _setup_players() -> void:
 		if n > 1:
 			label.text = "%s  0" % p.name
 		_scores_box.add_child(label)
+		label.visible = not song.lyrics_only
 		p["label"] = label
 
 
@@ -210,6 +218,7 @@ func _lyric_line(font_size: int, wipe: bool) -> Control:
 	var l: Control = LyricLine.new()
 	l.font_size = font_size
 	l.wipe = wipe
+	l.dim_freestyle = not song.lyrics_only
 	return l
 
 
@@ -623,6 +632,9 @@ func _finish() -> void:
 		_music.stop()
 	if _guide:
 		_guide.stop()
+	if song.lyrics_only:
+		app.show_library(song.dir)  # nothing was scored
+		return
 	var results := []
 	for p in players:
 		var sum: Dictionary = p.scorer.summary()

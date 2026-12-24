@@ -196,10 +196,10 @@ def test_chart_recording_mismatch_trusts_its_exact_video_and_rap():
 
 
 def test_fix_mojibake_repairs_windows_1252_garbled_titles():
-    garbled = "Don’t You Want Me".encode("utf-8").decode("cp1252")
+    garbled = "Don’t You Want Me".encode().decode("cp1252")
     assert usdb.fix_mojibake(garbled) == "Don’t You Want Me"
     assert usdb.fix_mojibake("Der KÃ¶nig der LÃ¶wen") == "Der König der Löwen"
-    twice = "Disney’s".encode("utf-8").decode("cp1252").encode("utf-8").decode("cp1252")
+    twice = "Disney’s".encode().decode("cp1252").encode("utf-8").decode("cp1252")
     assert usdb.fix_mojibake(twice) == "Disney’s"
     for clean in ["Don't Stop Me Now", "Der König der Löwen", "São Paulo", "Ãgua", "Beyoncé"]:
         assert usdb.fix_mojibake(clean) == clean
@@ -207,7 +207,7 @@ def test_fix_mojibake_repairs_windows_1252_garbled_titles():
 
 def test_decode_page_handles_windows_1252_and_utf8():
     assert usdb.decode_page("Don’t".encode("cp1252"), "utf-8") == "Don’t"
-    assert usdb.decode_page("König".encode("utf-8"), "iso-8859-1") == "König"
+    assert usdb.decode_page("König".encode(), "iso-8859-1") == "König"
     assert usdb.decode_page(b"\x81\x8d", None)  # undefined cp1252 bytes still decode
 
 

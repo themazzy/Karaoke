@@ -122,7 +122,8 @@ static func is_source(text: String) -> bool:
 	## Anything else is a song name to search on USDB.
 	text = text.strip_edges()
 	return text.begins_with("http://") or text.begins_with("https://") \
-			or text.begins_with("usdb:") or FileAccess.file_exists(text)
+			or text.begins_with("usdb:") or text.begins_with("search:") \
+			or FileAccess.file_exists(text)
 
 
 static func search_command(query: String) -> Array:

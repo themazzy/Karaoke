@@ -15,8 +15,9 @@ sets these defaults (Settings still overrides them) and the environment the
 game passes to the importer.
 
 After installing, enter a free [USDB](https://usdb.animux.de) login in
-Settings, then search songs by name on the Import screen. Low-spec imports
-only work for songs that have a USDB chart.
+Settings, then search songs by name on the Import screen. Songs with a USDB
+chart get notes and scoring; songs without one are imported with timed lyrics
+only (from LRCLIB or YouTube), shown in time but not scored.
 
 ## Building
 

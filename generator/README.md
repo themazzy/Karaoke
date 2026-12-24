@@ -111,7 +111,11 @@ different song link or an already-current yt-dlp installation cannot by itself
 remove that sign-in requirement.
 
 Open the video in your browser and complete YouTube's check. If imports still
-require authentication, follow yt-dlp's official
+require authentication, the simplest fix is **Settings → Importing → Sign in with browser**:
+sign in to YouTube in that browser on the same PC and the import reads that sign-in
+(`--cookies-from-browser`; `KARAOKE_YOUTUBE_BROWSER` for the CLI). Firefox works best on
+Windows; Chrome and Edge lock their cookies while open and may refuse even when closed.
+Nothing is read from a browser unless you choose one. Otherwise, follow yt-dlp's official
 [YouTube cookie export instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies),
 then select the exported Netscape `cookies.txt` in the game's
 **Settings → Importing → YouTube sign-in file** and save. Keep this file

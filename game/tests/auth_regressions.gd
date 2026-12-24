@@ -26,6 +26,17 @@ static func run(check: Callable) -> void:
 	Importer._set_youtube_env()
 	check.call(OS.get_environment("KARAOKE_YOUTUBE_COOKIES") == "",
 			"clearing the setting removes previously configured sign-in")
+	var old_browser: String = Settings.youtube_browser
+	Settings.youtube_browser = "firefox"
+	Settings.save_settings()
+	Settings.youtube_browser = ""
+	Settings.load_settings()
+	check.call(Settings.youtube_browser == "firefox", "the sign-in browser choice is saved")
+	Importer._set_youtube_env()
+	check.call(OS.get_environment("KARAOKE_YOUTUBE_BROWSER") == "firefox",
+			"the chosen sign-in browser is passed to the generator")
+	Settings.youtube_browser = old_browser
+	Importer._set_youtube_env()
 	var dialog = preload("res://scripts/ui/settings_dialog.gd").new()
 	check.call(dialog._youtube_cookies.placeholder_text.contains("Private cookies.txt"),
 			"settings identify the optional private sign-in file")

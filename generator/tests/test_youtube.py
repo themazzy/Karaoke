@@ -8,6 +8,7 @@ from karaoke_gen import youtube
 @pytest.fixture(autouse=True)
 def clean_youtube_auth(monkeypatch):
     monkeypatch.delenv("KARAOKE_YOUTUBE_COOKIES", raising=False)
+    monkeypatch.delenv("KARAOKE_YOUTUBE_BROWSER", raising=False)
     monkeypatch.setattr(youtube, "_ytdlp_cmd", lambda: ["yt-dlp"])
 
 
@@ -66,7 +67,7 @@ def test_missing_cookie_file_has_actionable_error(tmp_path, monkeypatch):
 def test_search_bot_check_is_not_reported_as_no_results(monkeypatch):
     monkeypatch.setattr(youtube, "_run", lambda cmd: result(
         1, stderr="ERROR: Sign in to confirm you’re not a bot."))
-    with pytest.raises(youtube.AuthenticationRequired, match="Settings.*YouTube sign-in"):
+    with pytest.raises(youtube.AuthenticationRequired, match="Settings.*Sign in with browser"):
         youtube.search_url("a song")
 
 
@@ -97,3 +98,37 @@ def test_rate_limit_explains_waiting():
 def test_empty_successful_search_is_still_an_empty_result(monkeypatch):
     monkeypatch.setattr(youtube, "_run", lambda cmd: result())
     assert youtube.search_url("a song") is None
+
+
+def test_chosen_browser_signs_in(monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_BROWSER", "firefox")
+    args = youtube._base_args()
+    assert args[args.index("--cookies-from-browser") + 1] == "firefox"
+
+
+def test_cookie_file_wins_over_browser(tmp_path, monkeypatch):
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    monkeypatch.setenv("KARAOKE_YOUTUBE_COOKIES", str(cookie_file))
+    monkeypatch.setenv("KARAOKE_YOUTUBE_BROWSER", "firefox")
+    args = youtube._base_args()
+    assert "--cookies" in args and "--cookies-from-browser" not in args
+
+
+def test_unknown_browser_is_refused(monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_BROWSER", "netscape")
+    with pytest.raises(youtube.YouTubeError, match="unknown browser"):
+        youtube._base_args()
+
+
+def test_locked_browser_cookies_suggest_firefox(monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_BROWSER", "chrome")
+    with pytest.raises(youtube.AuthenticationRequired, match="Firefox"):
+        youtube._raise_failure(result(1, stderr="ERROR: Could not copy Chrome cookie database"),
+                               "download")
+
+
+def test_bot_check_without_sign_in_points_to_browser_option():
+    with pytest.raises(youtube.AuthenticationRequired, match="Sign in with browser"):
+        youtube._raise_failure(result(1, stderr="Sign in to confirm you're not a bot"),
+                               "download")

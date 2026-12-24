@@ -115,6 +115,7 @@ static func _set_youtube_env() -> void:
 	# Use only the private file the player selected. Never inspect browser
 	# profiles or put cookie material on a child process's command line.
 	OS.set_environment("KARAOKE_YOUTUBE_COOKIES", Settings.youtube_cookies_file.strip_edges())
+	OS.set_environment("KARAOKE_YOUTUBE_BROWSER", Settings.youtube_browser)
 
 
 static func is_source(text: String) -> bool:

@@ -22,6 +22,8 @@ var _gen: LineEdit
 var _songs: LineEdit
 var _uv: LineEdit
 var _youtube_cookies: LineEdit
+var _youtube_browser: OptionButton
+const YOUTUBE_BROWSERS := ["", "firefox", "edge", "chrome", "brave"]
 var _import_device: OptionButton
 var _guide: CheckButton
 var _usdb: CheckButton
@@ -311,6 +313,11 @@ func _build_importing(page: VBoxContainer) -> void:
 	_usdb_pass.placeholder_text = "Stored only on this PC"
 	_field(c, "Password", "", _usdb_pass)
 	c = _card(page, "YouTube")
+	_youtube_browser = OptionButton.new()
+	for label in ["Off", "Firefox", "Edge", "Chrome", "Brave"]:
+		_youtube_browser.add_item(label)
+	_youtube_browser.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	_field(c, "Sign in with browser", "If YouTube asks to sign in: use the YouTube sign-in of this browser on this PC (sign in at youtube.com there first). Firefox works best; Chrome and Edge must be closed and may still refuse.", _youtube_browser)
 	_youtube_cookies = _path_row(c, "Sign-in file (optional)", "Only if YouTube asks to sign in. Keep this file private: it can open your account.", true)
 	_youtube_cookies.placeholder_text = "Private cookies.txt file, if YouTube asks you to sign in"
 	var youtube_help := LinkButton.new()
@@ -337,6 +344,7 @@ func open() -> void:
 	_uv.text = Settings.uv_command
 	_import_device.select({"cpu": 0, "cuda": 1, "light": 2}.get(Settings.import_device, 1))
 	_youtube_cookies.text = Settings.youtube_cookies_file
+	_youtube_browser.select(maxi(0, YOUTUBE_BROWSERS.find(Settings.youtube_browser)))
 	_usdb.button_pressed = Settings.use_usdb
 	_usdb_user.text = Settings.usdb_user
 	_usdb_pass.text = Settings.usdb_password
@@ -642,6 +650,7 @@ func _save() -> void:
 	Settings.songs_dir = _songs.text.strip_edges()
 	Settings.uv_command = _uv.text.strip_edges() if _uv.text.strip_edges() != "" else "uv"
 	Settings.youtube_cookies_file = _youtube_cookies.text.strip_edges()
+	Settings.youtube_browser = YOUTUBE_BROWSERS[clampi(_youtube_browser.selected, 0, YOUTUBE_BROWSERS.size() - 1)]
 	Settings.import_device = ["cpu", "cuda", "light"][clampi(_import_device.selected, 0, 2)]
 	Settings.use_usdb = _usdb.button_pressed
 	Settings.usdb_user = _usdb_user.text.strip_edges()

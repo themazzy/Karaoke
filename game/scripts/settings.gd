@@ -15,6 +15,9 @@ var uv_command := "uv"
 ## Optional Netscape cookies.txt selected explicitly for YouTube sign-in.
 ## Only this path is stored; cookie contents stay in the private file.
 var youtube_cookies_file := ""
+## Browser whose YouTube sign-in yt-dlp reads ("" = none, "firefox", "edge",
+## "chrome", "brave"); only when the player picks one. The file wins if set.
+var youtube_browser := ""
 ## "cuda" (graphics card, default), "cpu" (slower, for GPU or driver trouble)
 ## or "light" (low-spec PC: no AI processing, USDB charts only, original mix).
 var import_device := "cuda"
@@ -123,6 +126,7 @@ func load_settings() -> void:
 			_default("paths", "songs_dir", repo.path_join("Songs")))
 	uv_command = cfg.get_value("paths", "uv_command", _default("paths", "uv_command", "uv"))
 	youtube_cookies_file = str(cfg.get_value("youtube", "cookies_file", ""))
+	youtube_browser = str(cfg.get_value("youtube", "browser", ""))
 	# "processing" replaces the earlier "device" key, whose CPU default is not kept.
 	import_device = str(cfg.get_value("import", "processing",
 			_default("import", "processing", "cuda")))
@@ -158,6 +162,7 @@ func save_settings() -> void:
 	cfg.set_value("paths", "songs_dir", songs_dir)
 	cfg.set_value("paths", "uv_command", uv_command)
 	cfg.set_value("youtube", "cookies_file", youtube_cookies_file)
+	cfg.set_value("youtube", "browser", youtube_browser)
 	cfg.set_value("import", "processing", import_device)
 	cfg.set_value("game", "difficulty", difficulty)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)

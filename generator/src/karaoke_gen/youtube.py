@@ -86,22 +86,46 @@ def _base_args() -> list[str]:
                                "in Settings → Importing → YouTube sign-in file, "
                                "or clear that field.")
         args += ["--cookies", str(path)]
+        return args
+    # Opt-in only: the sign-in of a browser the player chose in Settings.
+    browser = os.environ.get("KARAOKE_YOUTUBE_BROWSER", "").strip().lower()
+    if browser:
+        if browser not in BROWSERS:
+            raise YouTubeError(f"unknown browser {browser!r} for YouTube sign-in; "
+                               f"use one of {', '.join(BROWSERS)}")
+        args += ["--cookies-from-browser", browser]
     return args
+
+
+# yt-dlp's --cookies-from-browser names.
+BROWSERS = ("firefox", "edge", "chrome", "brave", "chromium", "opera", "vivaldi")
 
 
 def _raise_failure(proc: subprocess.CompletedProcess, action: str) -> None:
     detail = (proc.stderr or proc.stdout or "unknown error").strip()
     lower = detail.casefold()
+    browser = os.environ.get("KARAOKE_YOUTUBE_BROWSER", "").strip()
+    if browser and any(hint in lower for hint in
+                       ("cookie database", "failed to decrypt", "dpapi", "could not find",
+                        "cookies from browser")):
+        raise AuthenticationRequired(
+            f"Could not read the YouTube sign-in from {browser.title()}. Close {browser.title()} "
+            "completely and try again. Chrome and Edge on Windows often keep their sign-in "
+            "locked: sign in to YouTube in Firefox and choose Firefox in "
+            "Settings → Importing → Sign in with browser.")
     if any(hint in lower for hint in
            ("not a bot", "sign in to confirm", "cookies are no longer valid")):
-        if os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip():
+        if browser and not os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip():
+            help_text = f"YouTube still asks to sign in. Open youtube.com in {browser.title()}, " \
+                        "make sure you are signed in, play any video, then retry."
+        elif os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip():
             help_text = "YouTube rejected the saved sign-in. Export fresh YouTube cookies " \
                         "and select the new cookies.txt in " \
                         "Settings → Importing → YouTube sign-in file."
         else:
-            help_text = "YouTube requires sign-in on this connection. Open the video in your " \
-                        "browser, complete YouTube's sign-in/check, then select an exported " \
-                        "YouTube cookies.txt in Settings → Importing → YouTube sign-in file."
+            help_text = "YouTube requires sign-in on this connection. Sign in to YouTube in " \
+                        "Firefox and choose it in Settings → Importing → Sign in with browser, " \
+                        "or select an exported YouTube cookies.txt there."
         raise AuthenticationRequired(help_text)
     if "429" in lower or "too many requests" in lower:
         raise YouTubeError("YouTube is temporarily limiting requests. Wait before retrying. "

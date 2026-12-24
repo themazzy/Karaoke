@@ -31,6 +31,7 @@ class Download:
     info: dict
     subtitles: dict[str, Path]  # language -> .vtt path
     manual_subtitle_langs: set[str]  # creator-uploaded, not auto-generated
+    thumbnail: Path | None = None  # cover for audio-only downloads
 
 
 def is_url(source: str) -> bool:
@@ -216,20 +217,29 @@ def search_url(query: str) -> str | None:
     return f"https://www.youtube.com/watch?v={vid[0].strip()}"
 
 
+AUDIO_FORMAT = "bestaudio[ext=m4a]/140/bestaudio/b"
+
+
 def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
-             max_height: int = 1080) -> Download:
+             max_height: int = 1080, audio_only: bool = False) -> Download:
+    """Video and audio, or only the audio stream (low-spec mode: one small
+    download, no slow video encode, and YouTube rate-limits it less)."""
     workdir.mkdir(parents=True, exist_ok=True)
     _check_js_runtime()
     base = _ytdlp_cmd() + _base_args()
     out_tpl = str(workdir / "source.%(ext)s")
-    proc = _run(base + [
-        "-f", f"bv*[height<={max_height}]+ba/b",
-        "--merge-output-format", "mkv",
-        "--write-info-json",
-        "-o", out_tpl,
-        url,
-    ])
-    if proc.returncode != 0 and not _needs_sign_in(proc):
+    if audio_only:
+        proc = _run(base + ["-f", AUDIO_FORMAT, "--write-info-json", "--write-thumbnail",
+                            "--convert-thumbnails", "jpg", "-o", out_tpl, url])
+    else:
+        proc = _run(base + [
+            "-f", f"bv*[height<={max_height}]+ba/b",
+            "--merge-output-format", "mkv",
+            "--write-info-json",
+            "-o", out_tpl,
+            url,
+        ])
+    if proc.returncode != 0 and not audio_only and not _needs_sign_in(proc):
         # Video streams are rate-limited (HTTP 429) far more often than the
         # single audio stream; the song still works without a background video.
         log.warning("video download failed, trying audio only: %s",
@@ -237,7 +247,7 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
         for f in workdir.glob("source.*"):
             f.unlink(missing_ok=True)
         proc = _run(base + [
-            "-f", "bestaudio[ext=m4a]/140/bestaudio/b",
+            "-f", AUDIO_FORMAT,
             "--write-info-json",
             "-o", out_tpl,
             url,
@@ -261,7 +271,9 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
     subs, manual = _pick_subtitles(workdir, set(info.get("subtitles") or {}))
     log.info("downloaded %s (%s), subtitles %s, manual %s", media.name,
              info.get("format"), sorted(subs), sorted(manual))
-    return Download(media=media, info=info, subtitles=subs, manual_subtitle_langs=manual)
+    thumb = workdir / "source.jpg"
+    return Download(media=media, info=info, subtitles=subs, manual_subtitle_langs=manual,
+                    thumbnail=thumb if thumb.is_file() else None)
 
 
 def _pick_subtitles(workdir: Path, creator: set[str]) -> tuple[dict[str, Path], set[str]]:

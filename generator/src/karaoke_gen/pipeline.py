@@ -133,7 +133,7 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
                     if url is None:
                         raise RuntimeError("nothing found on YouTube")
                 p.step("download", url)
-                yt = youtube.download(url, staging, langs=sub_langs)
+                yt = youtube.download(url, staging, langs=sub_langs, audio_only=opt.light)
                 break
             except youtube.AuthenticationRequired:
                 # Searching another video cannot resolve an account/bot check,
@@ -179,6 +179,9 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     if yt:
         src = cache / yt.media.name
         yt.subtitles = {k: cache / v.name for k, v in yt.subtitles.items()}
+        if yt.thumbnail is not None:
+            yt.thumbnail = cache / yt.thumbnail.name
+            tags.setdefault("cover", yt.thumbnail.read_bytes())
     p.info(f"{artist} - {title}", artist=artist, title=title)
 
     # 2b. A hand-made chart from USDB replaces lyrics, alignment and charting.

@@ -150,3 +150,21 @@ def test_bundled_ytdlp_is_used_and_updated_once_a_day(tmp_path, monkeypatch):
     monkeypatch.setattr(youtube, "_updated", False)
     youtube._keep_current(exe)  # updated less than a day ago
     assert len(calls) == 1
+
+
+def test_audio_only_download_asks_for_one_audio_stream(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if "--skip-download" not in cmd:
+            (tmp_path / "source.info.json").write_text("{}", encoding="utf-8")
+            (tmp_path / "source.m4a").write_bytes(b"")
+            (tmp_path / "source.jpg").write_bytes(b"")
+        return result(0)
+
+    monkeypatch.setattr(youtube, "_run", fake_run)
+    dl = youtube.download("https://youtu.be/x", tmp_path, audio_only=True)
+    assert calls[0][calls[0].index("-f") + 1] == youtube.AUDIO_FORMAT
+    assert "--merge-output-format" not in calls[0]
+    assert dl.media.name == "source.m4a" and dl.thumbnail == tmp_path / "source.jpg"

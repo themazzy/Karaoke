@@ -43,10 +43,11 @@ uv run karaoke-gen doctor   # reports that only the Low-spec mode works, which i
 
 Then choose **Low-spec** in the game under Settings > Importing > Import processing (or pass
 `--light` to `import`). Low-spec imports use hand-made [USDB](https://usdb.animux.de)
-charts (USDB login needed) and download the video the chart was timed to, so search by song
-name on the Import screen. There is no vocal separation, pitch analysis or speech
-recognition: the chart keeps its own timing and the game plays the original mix with the
-singer. An import takes about as long as the download plus the background video encode.
+charts (USDB login needed) and download only the audio of the video the chart was timed to
+(plus its thumbnail as the cover), so search by song name on the Import screen. There is no
+vocal separation, pitch analysis, speech recognition or background video: the chart keeps its
+own timing and the game plays the original mix with the singer. An import takes about as long
+as the audio download.
 
 When USDB has no chart, a low-spec import becomes **lyrics only**: it takes line-timed
 lyrics (a sidecar `.lrc`, [LRCLIB](https://lrclib.net) synced lyrics or YouTube subtitles),

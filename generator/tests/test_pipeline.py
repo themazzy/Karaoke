@@ -578,7 +578,7 @@ def test_import_usdb_chart_uses_its_own_video(tmp_path, stub_ml, monkeypatch, ca
 
     tried = []
 
-    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080, audio_only=False):
         tried.append(url)
         if "aaaaaaaaaaa" in url:
             raise RuntimeError("Video unavailable")
@@ -666,11 +666,14 @@ def test_light_import_uses_usdb_chart_without_ml(tmp_path, monkeypatch, capsys):
         def get_txt(self, song_id):
             return txt
 
-    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080, audio_only=False):
+        assert audio_only, "low-spec mode downloads only the audio"
         workdir.mkdir(parents=True, exist_ok=True)
         media = workdir / "source.wav"
         shutil.copy(src, media)
-        return youtube.Download(media, {"webpage_url": url, "duration": 8}, {}, set())
+        (workdir / "source.jpg").write_bytes(b"\xff\xd8cover")
+        return youtube.Download(media, {"webpage_url": url, "duration": 8}, {}, set(),
+                                thumbnail=workdir / "source.jpg")
 
     monkeypatch.setenv("USDB_USER", "u")
     monkeypatch.setenv("USDB_PASSWORD", "p")
@@ -684,6 +687,8 @@ def test_light_import_uses_usdb_chart_without_ml(tmp_path, monkeypatch, capsys):
     assert song["audio"]["original"] == "original.ogg"
     assert "instrumental" not in song["audio"] and "vocals" not in song["audio"]
     assert "pitch_curve" not in song
+    assert song["meta"]["cover"] == "cover.jpg" and "video" not in song
+    assert (song_dir / "cover.jpg").read_bytes() == b"\xff\xd8cover"
     # The chart keeps its own timing: GAP 1000 ms, first note at beat 0.
     assert SongMap.load(song_dir / "song.json").tracks[0].notes()[0].t == 1000
 
@@ -733,7 +738,7 @@ def test_light_search_import_finds_lyrics_on_lrclib(tmp_path, monkeypatch, capsy
         searched.append(query)
         return "https://www.youtube.com/watch?v=bbbbbbbbbbb"
 
-    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080):
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080, audio_only=False):
         workdir.mkdir(parents=True, exist_ok=True)
         media = workdir / "source.wav"
         shutil.copy(src, media)

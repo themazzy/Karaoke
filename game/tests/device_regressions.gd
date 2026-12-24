@@ -16,6 +16,14 @@ static func run(check: Callable) -> void:
 	check.call(args.has("--light") and args[args.find("--device") + 1] == "cpu",
 		"low-spec imports run without AI on the CPU")
 	Settings.import_device = "cuda"
+	var old_lyrics: String = Settings.lyrics_source
+	args = Importer.command_for("song.wav")[1]
+	check.call(Settings.lyrics_source != "auto" or not args.has("--lyrics-source"),
+			"automatic lyrics add no option")
+	Settings.lyrics_source = "lrclib"
+	args = Importer.command_for("song.wav")[1]
+	check.call(args[args.find("--lyrics-source") + 1] == "lrclib", "the chosen lyrics provider is passed")
+	Settings.lyrics_source = old_lyrics
 	Settings.path = "user://test_device_settings.cfg"
 	Settings.import_device = "light"
 	Settings.save_settings()

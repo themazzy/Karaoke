@@ -77,6 +77,10 @@ language); later imports reuse them.
 | chart | `notes.py` | `song.json`, `song.txt` (UltraStar) |
 | encode | FFmpeg | `original.ogg`, `instrumental.ogg`, `vocals.ogg`, `background.ogv`, `cover.jpg` |
 
+`--lyrics-source usdb|lrclib|youtube` (the game's Settings > Importing > Lyrics from) limits
+the lookup to one provider; the default `auto` tries USDB, LRCLIB, then YouTube subtitles. A
+lyrics file you give is always used.
+
 Each step is cached; run the same import again to resume, or use `--force align` (etc.) to
 redo a step. Lyrics are tried in this order: `--lyrics` file, a `.lrc`/`.txt` next to the
 song, lyrics in the file's tags, [LRCLIB](https://lrclib.net), YouTube creator subtitles,

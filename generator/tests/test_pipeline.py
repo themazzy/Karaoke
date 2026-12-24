@@ -764,3 +764,53 @@ def test_light_search_import_finds_lyrics_on_lrclib(tmp_path, monkeypatch, capsy
     data = json.loads((out / "Kapela - Písnička" / "song.json").read_text(encoding="utf-8"))
     assert data["meta"]["lyrics_source"] == "lrclib:5:synced"
     assert data["meta"]["url"] == "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+
+
+def test_lyrics_source_youtube_skips_usdb_and_lrclib(tmp_path, monkeypatch, capsys):
+    from karaoke_gen import lrclib, usdb, youtube
+
+    _no_ml(monkeypatch)
+    src = tmp_path / "s.wav"
+    _tone(src)
+
+    def fake_download(url, workdir, langs=("cs", "en"), max_height=1080, audio_only=False):
+        workdir.mkdir(parents=True, exist_ok=True)
+        media = workdir / "source.wav"
+        shutil.copy(src, media)
+        vtt = workdir / "source.cs.vtt"
+        vtt.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nJedna dva\n",
+                       encoding="utf-8")
+        return youtube.Download(media, {"webpage_url": url, "duration": 8,
+                                        "title": "Kapela - Písnička"}, {"cs": vtt}, {"cs"})
+
+    def boom(*a, **k):
+        raise AssertionError("not the chosen lyrics provider")
+
+    monkeypatch.setenv("USDB_USER", "u")
+    monkeypatch.setenv("USDB_PASSWORD", "p")
+    monkeypatch.setattr(usdb, "Client", boom)
+    monkeypatch.setattr(lrclib, "find", boom)
+    monkeypatch.setattr(youtube, "download", fake_download)
+    out = tmp_path / "S"
+    assert cli.main(["import", "https://youtu.be/ccccccccccc", "--out", str(out), "--json",
+                     "--light", "--lyrics-source", "youtube"]) == 0
+    data = json.loads((out / "Kapela - Písnička" / "song.json").read_text(encoding="utf-8"))
+    assert data["meta"]["lyrics_source"] == "youtube-subs:cs:manual"
+    assert data["meta"]["lyrics_only"] is True
+
+
+def test_lyrics_source_usdb_only_fails_without_chart(tmp_path, monkeypatch, capsys):
+    from karaoke_gen import lrclib
+
+    _no_ml(monkeypatch)
+    src = tmp_path / "in" / "song.flac"
+    src.parent.mkdir()
+    _tone(src)
+    monkeypatch.delenv("USDB_USER", raising=False)
+    monkeypatch.setattr(lrclib, "find", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("LRCLIB was not chosen")))
+    out = tmp_path / "Songs"
+    assert cli.main(["import", str(src), "--out", str(out), "--json", "--light",
+                     "--lyrics-source", "usdb"]) == 1
+    events = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert "Lyrics from" in events[-1]["message"]

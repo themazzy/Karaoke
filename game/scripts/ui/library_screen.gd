@@ -919,6 +919,10 @@ func _start_import() -> void:
 		_status.text = "Type a song name, paste a YouTube link or choose a file first."
 		return
 	if not Importer.is_source(src):
+		if Settings.lyrics_source in ["lrclib", "youtube"]:
+			# No USDB chart wanted: the first YouTube result with those lyrics.
+			_run_import("search:" + src)
+			return
 		if app.importer.search(src) == OK:
 			_import_btn.disabled = true
 			_status.text = "Searching USDB for \"%s\"…" % src

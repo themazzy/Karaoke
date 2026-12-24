@@ -39,6 +39,7 @@ def _cmd_import(args, argv: list[str]) -> int:
         ultrastar=not args.no_ultrastar,
         usdb=not args.no_usdb,
         usdb_id=args.usdb_id,
+        lyrics_source=args.lyrics_source,
         force=set(args.force or []),
     )
     try:
@@ -148,6 +149,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="always generate the chart, never use a USDB one")
     imp.add_argument("--usdb-id", type=int,
                      help="use this USDB chart (needs USDB_USER and USDB_PASSWORD)")
+    imp.add_argument("--lyrics-source", choices=["auto", "usdb", "lrclib", "youtube"],
+                     default="auto",
+                     help="where lyrics may come from (default auto: USDB chart, LRCLIB, "
+                          "then YouTube subtitles)")
     imp.add_argument("--model", help="separation model file name (audio-separator)")
     imp.add_argument("--pitch", choices=["auto", "crepe", "pyin"], default="auto")
     imp.add_argument("--aligner", choices=["auto", "whisperx", "voicing"], default="auto")

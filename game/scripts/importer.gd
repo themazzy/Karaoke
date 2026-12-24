@@ -39,6 +39,8 @@ static func command_for(source: String) -> Array:
 		args.append("--light")
 	if not Settings.use_usdb:
 		args.append("--no-usdb")
+	if Settings.lyrics_source != "auto":
+		args.append_array(["--lyrics-source", Settings.lyrics_source])
 	return [Settings.uv_command, args]
 
 

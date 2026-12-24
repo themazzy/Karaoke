@@ -25,6 +25,7 @@ var _youtube_cookies: LineEdit
 var _youtube_browser: OptionButton
 const YOUTUBE_BROWSERS := ["", "firefox", "edge", "chrome", "brave"]
 var _import_device: OptionButton
+var _lyrics_source: OptionButton
 var _guide: CheckButton
 var _usdb: CheckButton
 var _usdb_user: LineEdit
@@ -303,6 +304,11 @@ func _build_importing(page: VBoxContainer) -> void:
 	_import_device.add_item("Low-spec (no AI, USDB charts only)")
 	_import_device.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	_field(c, "Import processing", "Use CPU only if imports fail with a graphics card or driver error. Low-spec needs no graphics card: it plays the original mix (singer included) with a USDB chart, or with timed lyrics only (no notes or score) when USDB has none.", _import_device)
+	_lyrics_source = OptionButton.new()
+	for label in ["Auto (USDB, then LRCLIB, then YouTube)", "USDB charts only", "LRCLIB only", "YouTube subtitles only"]:
+		_lyrics_source.add_item(label)
+	_lyrics_source.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	_field(c, "Lyrics from", "USDB charts have notes and scoring. LRCLIB and YouTube subtitles give timed lyrics only in Low-spec; the other modes time them to the singer.", _lyrics_source)
 	c = _card(page, "USDB charts")
 	_usdb = _toggle(c, "Use hand-made charts", "Look up usdb.animux.de first. Needs a free account.")
 	_usdb_user = LineEdit.new()
@@ -343,6 +349,7 @@ func open() -> void:
 	_songs.text = Settings.songs_dir
 	_uv.text = Settings.uv_command
 	_import_device.select({"cpu": 0, "cuda": 1, "light": 2}.get(Settings.import_device, 1))
+	_lyrics_source.select(maxi(0, Settings.LYRICS_SOURCES.find(Settings.lyrics_source)))
 	_youtube_cookies.text = Settings.youtube_cookies_file
 	_youtube_browser.select(maxi(0, YOUTUBE_BROWSERS.find(Settings.youtube_browser)))
 	_usdb.button_pressed = Settings.use_usdb
@@ -652,6 +659,7 @@ func _save() -> void:
 	Settings.youtube_cookies_file = _youtube_cookies.text.strip_edges()
 	Settings.youtube_browser = YOUTUBE_BROWSERS[clampi(_youtube_browser.selected, 0, YOUTUBE_BROWSERS.size() - 1)]
 	Settings.import_device = ["cpu", "cuda", "light"][clampi(_import_device.selected, 0, 2)]
+	Settings.lyrics_source = Settings.LYRICS_SOURCES[clampi(_lyrics_source.selected, 0, Settings.LYRICS_SOURCES.size() - 1)]
 	Settings.use_usdb = _usdb.button_pressed
 	Settings.usdb_user = _usdb_user.text.strip_edges()
 	Settings.usdb_password = _usdb_pass.text

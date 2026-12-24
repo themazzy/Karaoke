@@ -62,6 +62,10 @@ class ImportOptions:
     ultrastar: bool = True
     usdb: bool = True  # look for a hand-made chart on USDB first (needs a login)
     usdb_id: int | None = None  # use this USDB chart
+    # Where lyrics may come from: auto (USDB chart, then LRCLIB, then YouTube
+    # subtitles), or only one of usdb, lrclib, youtube. A lyrics file the user
+    # gave (--lyrics, a sidecar .lrc/.txt) is always used.
+    lyrics_source: str = "auto"
     force: set[str] = field(default_factory=set)  # step names to redo
 
 
@@ -117,6 +121,8 @@ def run(opt: ImportOptions, progress: Progress | None = None) -> Path:
     m = re.fullmatch(r"usdb:(\d+)", opt.source.strip(), re.I)
     if m:
         opt, usdb_txt, urls = _from_usdb(opt, int(m.group(1)), p)
+    if opt.lyrics_source in ("lrclib", "youtube") and not m:
+        opt = replace(opt, usdb=False)  # the player chose another lyrics provider
     query = re.fullmatch(r"search:(.+)", opt.source.strip(), re.I | re.S)
     if query:
         # A song name: the first YouTube result for it (low-spec lyrics-only imports).
@@ -709,6 +715,9 @@ def _light_needs_usdb(opt: ImportOptions, artist: str, title: str,
             f"{lyrics}")
     if opt.offline:
         return need + ". Go online, " + switch
+    if opt.lyrics_source != "auto":
+        return need + (". Set Settings > Importing > Lyrics from to Auto to try every "
+                       "provider, ") + switch
     if not opt.usdb:
         return need + ". Turn USDB lookups on, " + switch
     if usdb.credentials() is None:
@@ -851,7 +860,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
     # d) LRCLIB
     artist = opt.artist or tags.get("artist")
     title = opt.title or tags.get("title")
-    if not opt.offline and artist and title:
+    if not opt.offline and artist and title and opt.lyrics_source in ("auto", "lrclib"):
         try:
             hit = lrclib.find(title, artist, tags.get("album"), duration_s)
         except Exception as e:  # network trouble must not stop the import
@@ -867,7 +876,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
                 if lines:
                     return LyricsChoice(lines, f"lrclib:{hit.id}:plain")
     # e) YouTube creator subtitles, then auto captions
-    if yt and yt.subtitles:
+    if yt and yt.subtitles and opt.lyrics_source in ("auto", "youtube"):
         # With an explicit --lang, captions in another language would be aligned
         # with the wrong model, so only that language is considered.
         candidates = [k for k in yt.subtitles if not opt.lang or k == opt.lang]

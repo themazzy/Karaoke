@@ -21,6 +21,10 @@ var youtube_browser := ""
 ## "cuda" (graphics card, default), "cpu" (slower, for GPU or driver trouble)
 ## or "light" (low-spec PC: no AI processing, USDB charts only, original mix).
 var import_device := "cuda"
+## Where imports take lyrics from: "auto" (USDB chart, then LRCLIB, then
+## YouTube subtitles) or only "usdb", "lrclib" or "youtube".
+const LYRICS_SOURCES := ["auto", "usdb", "lrclib", "youtube"]
+var lyrics_source := "auto"
 var difficulty := 1
 ## Player 1's input device (see player_devices); kept for older code.
 var mic_device: String:
@@ -132,6 +136,9 @@ func load_settings() -> void:
 			_default("import", "processing", "cuda")))
 	if import_device not in ["cpu", "cuda", "light"]:
 		import_device = "cuda"
+	lyrics_source = str(cfg.get_value("import", "lyrics_source", "auto"))
+	if lyrics_source not in LYRICS_SOURCES:
+		lyrics_source = "auto"
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)
 	var old_device: String = cfg.get_value("audio", "mic_device", "")
 	var old_delay := clampi(cfg.get_value("audio", "mic_latency_ms", 60), 0, 1000)
@@ -164,6 +171,7 @@ func save_settings() -> void:
 	cfg.set_value("youtube", "cookies_file", youtube_cookies_file)
 	cfg.set_value("youtube", "browser", youtube_browser)
 	cfg.set_value("import", "processing", import_device)
+	cfg.set_value("import", "lyrics_source", lyrics_source)
 	cfg.set_value("game", "difficulty", difficulty)
 	cfg.set_value("audio", "guide_vocal", guide_vocal)
 	cfg.set_value("audio", "guide_volume", guide_volume)

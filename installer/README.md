@@ -6,7 +6,8 @@ graphics card, with no admin rights and nothing else to set up:
 - the game (`Karaoke.exe`), exported from `game/`
 - the song importer (`generator/`) in Low-spec mode: Python and its packages
   (yt-dlp, no PyTorch) are downloaded by `setup.cmd` during installation, about 250 MB
-- FFmpeg, Deno (for YouTube) and uv in `tools/`
+- FFmpeg, Deno (for YouTube), uv and a standalone yt-dlp in `tools/`; the
+  importer updates yt-dlp at most once a day, because YouTube breaks old versions
 - desktop and Start menu shortcuts, and an uninstaller (Settings > Apps)
 
 It installs to `%LOCALAPPDATA%\Programs\Karaoke`; songs go to

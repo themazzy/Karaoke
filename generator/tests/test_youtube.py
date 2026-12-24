@@ -9,6 +9,7 @@ from karaoke_gen import youtube
 def clean_youtube_auth(monkeypatch):
     monkeypatch.delenv("KARAOKE_YOUTUBE_COOKIES", raising=False)
     monkeypatch.delenv("KARAOKE_YOUTUBE_BROWSER", raising=False)
+    monkeypatch.delenv("KARAOKE_YTDLP", raising=False)
     monkeypatch.setattr(youtube, "_ytdlp_cmd", lambda: ["yt-dlp"])
 
 
@@ -132,3 +133,20 @@ def test_bot_check_without_sign_in_points_to_browser_option():
     with pytest.raises(youtube.AuthenticationRequired, match="Sign in with browser"):
         youtube._raise_failure(result(1, stderr="Sign in to confirm you're not a bot"),
                                "download")
+
+
+def test_bundled_ytdlp_is_used_and_updated_once_a_day(tmp_path, monkeypatch):
+    exe = tmp_path / "yt-dlp.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setenv("KARAOKE_YTDLP", str(exe))
+    calls = []
+    monkeypatch.setattr(youtube.subprocess, "run",
+                        lambda cmd, **k: calls.append(cmd) or result(0, "Updated"))
+    monkeypatch.setattr(youtube, "_updated", False)
+    assert youtube._standalone() == exe
+    youtube._keep_current(exe)
+    youtube._keep_current(exe)  # once per process
+    assert calls == [[str(exe), "-U"]]
+    monkeypatch.setattr(youtube, "_updated", False)
+    youtube._keep_current(exe)  # updated less than a day ago
+    assert len(calls) == 1

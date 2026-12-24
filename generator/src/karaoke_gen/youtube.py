@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,9 +48,46 @@ def video_key(url: str) -> str | None:
     return f"youtube:{m.group(1)}" if m else None
 
 
+UPDATE_EVERY_S = 24 * 3600
+
+
+def _standalone() -> Path | None:
+    """The self-updating yt-dlp executable an installer bundles (KARAOKE_YTDLP)."""
+    exe = os.environ.get("KARAOKE_YTDLP", "").strip()
+    return Path(exe) if exe and Path(exe).is_file() else None
+
+
+_updated = False
+
+
+def _keep_current(exe: Path) -> None:
+    """YouTube changes often and an old yt-dlp then fails, often with a
+    sign-in or bot-check error. Update the bundled one at most once a day."""
+    global _updated
+    if _updated:
+        return
+    _updated = True
+    stamp = exe.with_name(".yt-dlp-updated")
+    try:
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < UPDATE_EVERY_S:
+            return
+        log.info("updating %s", exe)
+        proc = subprocess.run([str(exe), "-U"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
+        log.info("yt-dlp -U: %s", (proc.stdout or proc.stderr).strip()[-500:])
+        if proc.returncode == 0:
+            stamp.touch()
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("could not update yt-dlp: %s", e)
+
+
 def _ytdlp_cmd() -> list[str]:
-    """Prefer the yt-dlp installed with karaoke-gen (it has the extras we pin),
-    then one on PATH."""
+    """Prefer an installer's self-updating yt-dlp, then the one installed with
+    karaoke-gen (it has the extras we pin), then one on PATH."""
+    exe = _standalone()
+    if exe is not None:
+        _keep_current(exe)
+        return [str(exe)]
     try:
         import yt_dlp  # noqa: F401
 

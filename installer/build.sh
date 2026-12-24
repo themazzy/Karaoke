@@ -23,6 +23,9 @@ fetch "$GH/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GOD
 fetch "$GH/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_export_templates.tpz" templates.tpz
 fetch "$GH/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" uv.zip
 fetch "$GH/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" deno.zip
+# Always the newest: YouTube breaks old versions (the game updates it daily too).
+rm -f "$CACHE/yt-dlp.exe"
+fetch "$GH/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" yt-dlp.exe
 # BtbN's GPL build has libtheora and libvorbis, which the importer encodes with.
 fetch "$GH/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" ffmpeg.zip
 
@@ -54,6 +57,7 @@ cp "$HERE/install.cfg" "$HERE/setup.cmd" "$STAGE/"
 sed -i 's/$/\r/' "$STAGE/setup.cmd" "$STAGE/install.cfg"
 
 unzip -q -o -j -d "$STAGE/tools" "$CACHE/uv.zip" uv.exe
+cp "$CACHE/yt-dlp.exe" "$STAGE/tools/"
 unzip -q -o -j -d "$STAGE/tools" "$CACHE/deno.zip" deno.exe
 unzip -q -o -j -d "$STAGE/tools" "$CACHE/ffmpeg.zip" '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
 

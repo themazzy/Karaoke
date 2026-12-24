@@ -4,6 +4,13 @@ A personal, open source karaoke game for the PC, played on a TV through Moonligh
 
 Import any song (a local file or a YouTube link), and the generator builds a playable "map": separated vocals and backing track, syllable-timed lyrics and a note chart.
 
+## Install on a low-spec PC
+
+Download `Karaoke-LowSpec-Setup-<version>.exe` from the
+[latest release](https://github.com/themazzy/karaoke/releases/latest) and run it. It sets
+up the game, the song importer in Low-spec mode, FFmpeg and a desktop shortcut; no graphics
+card is needed. See [installer/README.md](installer/README.md).
+
 ## Repository layout
 
 | Folder | What | Stack |

@@ -51,6 +51,8 @@ func _run() -> void:
 	preload("res://tests/auth_regressions.gd").run(check)
 	_current = "test_import_device"
 	preload("res://tests/device_regressions.gd").run(check)
+	_current = "test_install_cfg"
+	preload("res://tests/install_cfg_regressions.gd").run(check)
 	_current = "test_mic_sensitivity"
 	test_mic_sensitivity()
 	_current = "test_voice_test"

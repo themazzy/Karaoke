@@ -74,16 +74,58 @@ func default_repo_dir() -> String:
 	return OS.get_executable_path().get_base_dir()
 
 
+## Defaults from install.cfg, which the Windows installer puts next to the
+## .exe (see installer/). Empty when the game runs from the project.
+var install_defaults := {}
+
+
+func load_install_cfg(file: String) -> void:
+	## Reads an installer's defaults and applies its [env] section to this
+	## process, so the generator, FFmpeg and Deno it bundles are found by every
+	## child (imports, USDB search, the second-mic helper). In values, {app} is
+	## the folder of the .exe and {documents} the user's Documents folder.
+	install_defaults = {}
+	var cfg := ConfigFile.new()
+	if cfg.load(file) != OK:
+		return
+	var app := file.get_base_dir()
+	var docs := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if docs == "":
+		docs = app
+	for section in cfg.get_sections():
+		for key in cfg.get_section_keys(section):
+			var value = cfg.get_value(section, key)
+			if value is String:
+				value = value.replace("{app}", app).replace("{documents}", docs)
+			install_defaults["%s/%s" % [section, key]] = value
+	for key in cfg.get_section_keys("env") if cfg.has_section("env") else []:
+		var value: String = install_defaults["env/" + key]
+		if key == "PATH_PREPEND":
+			var sep := ";" if OS.get_name() == "Windows" else ":"
+			OS.set_environment("PATH", value + sep + OS.get_environment("PATH"))
+		else:
+			OS.set_environment(key, value)
+
+
+func _default(section: String, key: String, fallback: Variant) -> Variant:
+	return install_defaults.get("%s/%s" % [section, key], fallback)
+
+
 func load_settings() -> void:
+	if install_defaults.is_empty() and OS.has_feature("template"):
+		load_install_cfg(OS.get_executable_path().get_base_dir().path_join("install.cfg"))
 	var cfg := ConfigFile.new()
 	cfg.load(path)  # missing file: defaults below
 	var repo := default_repo_dir()
-	generator_dir = cfg.get_value("paths", "generator_dir", repo.path_join("generator"))
-	songs_dir = cfg.get_value("paths", "songs_dir", repo.path_join("Songs"))
-	uv_command = cfg.get_value("paths", "uv_command", "uv")
+	generator_dir = cfg.get_value("paths", "generator_dir",
+			_default("paths", "generator_dir", repo.path_join("generator")))
+	songs_dir = cfg.get_value("paths", "songs_dir",
+			_default("paths", "songs_dir", repo.path_join("Songs")))
+	uv_command = cfg.get_value("paths", "uv_command", _default("paths", "uv_command", "uv"))
 	youtube_cookies_file = str(cfg.get_value("youtube", "cookies_file", ""))
 	# "processing" replaces the earlier "device" key, whose CPU default is not kept.
-	import_device = str(cfg.get_value("import", "processing", "cuda"))
+	import_device = str(cfg.get_value("import", "processing",
+			_default("import", "processing", "cuda")))
 	if import_device not in ["cpu", "cuda", "light"]:
 		import_device = "cuda"
 	difficulty = clampi(cfg.get_value("game", "difficulty", 1), 0, 2)

@@ -339,6 +339,9 @@ func _build_folders(page: VBoxContainer) -> void:
 	_gen = _path_row(c, "Generator folder", "The generator/ folder of this project.")
 	_uv = LineEdit.new()
 	_field(c, "uv command", "uv, or its full path if it is not on PATH.", _uv)
+	var version := str(Settings.install_defaults.get("app/version", ""))
+	if version != "":
+		_field(c, "Installed version", "", Main.big_label(version, 22, Main.MUTED))
 
 
 # --- Opening, saving ------------------------------------------------------------

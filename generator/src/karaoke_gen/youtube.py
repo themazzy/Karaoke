@@ -179,6 +179,33 @@ def _raise_failure(proc: subprocess.CompletedProcess, action: str) -> None:
     raise YouTubeError(f"{action} failed:\n{tail}")
 
 
+# Tried in turn when YouTube answers with its bot check and no sign-in is
+# configured: these player clients are often let through without one.
+FALLBACK_CLIENTS = ("android_vr", "tv_simply", "mweb")
+
+
+def _signed_in() -> bool:
+    return bool(os.environ.get("KARAOKE_YOUTUBE_COOKIES", "").strip()
+                or os.environ.get("KARAOKE_YOUTUBE_BROWSER", "").strip())
+
+
+def _run_yt(cmd: list[str]) -> subprocess.CompletedProcess:
+    """`_run`, retried with other YouTube player clients after a bot check."""
+    proc = _run(cmd)
+    if proc.returncode == 0 or not _needs_sign_in(proc) or _signed_in():
+        return proc
+    url = cmd[-1]
+    for client in FALLBACK_CLIENTS:
+        log.warning("YouTube asked to sign in; retrying as the %s client", client)
+        retry = _run(cmd[:-1] + ["--extractor-args", f"youtube:player_client={client}", url])
+        if retry.returncode == 0:
+            return retry
+        if not _needs_sign_in(retry):
+            proc = retry
+            break
+    return proc
+
+
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     log.debug("run: %s", shlex.join(cmd))
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -207,7 +234,7 @@ REGIONS = {"cs": ("cs-CZ",), "en": ("en-US", "en-GB", "en-AU", "en-CA")}
 def search_url(query: str) -> str | None:
     """Link to the first YouTube search result for `query`, None if none."""
     _check_js_runtime()
-    proc = _run(_ytdlp_cmd() + _base_args() + ["--skip-download",
+    proc = _run_yt(_ytdlp_cmd() + _base_args() + ["--skip-download",
                                 "--print", "id", f"ytsearch1:{query}"])
     vid = (proc.stdout or "").strip().splitlines()
     if proc.returncode != 0:
@@ -229,10 +256,10 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
     base = _ytdlp_cmd() + _base_args()
     out_tpl = str(workdir / "source.%(ext)s")
     if audio_only:
-        proc = _run(base + ["-f", AUDIO_FORMAT, "--write-info-json", "--write-thumbnail",
+        proc = _run_yt(base + ["-f", AUDIO_FORMAT, "--write-info-json", "--write-thumbnail",
                             "--convert-thumbnails", "jpg", "-o", out_tpl, url])
     else:
-        proc = _run(base + [
+        proc = _run_yt(base + [
             "-f", f"bv*[height<={max_height}]+ba/b",
             "--merge-output-format", "mkv",
             "--write-info-json",
@@ -246,7 +273,7 @@ def download(url: str, workdir: Path, langs: tuple[str, ...] = ("cs", "en"),
                     (proc.stderr.strip().splitlines() or ["unknown error"])[-1])
         for f in workdir.glob("source.*"):
             f.unlink(missing_ok=True)
-        proc = _run(base + [
+        proc = _run_yt(base + [
             "-f", AUDIO_FORMAT,
             "--write-info-json",
             "-o", out_tpl,

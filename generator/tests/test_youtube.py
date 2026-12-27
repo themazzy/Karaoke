@@ -168,3 +168,34 @@ def test_audio_only_download_asks_for_one_audio_stream(tmp_path, monkeypatch):
     assert calls[0][calls[0].index("-f") + 1] == youtube.AUDIO_FORMAT
     assert "--merge-output-format" not in calls[0]
     assert dl.media.name == "source.m4a" and dl.thumbnail == tmp_path / "source.jpg"
+
+
+def test_bot_check_retries_other_player_clients(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        if "--skip-download" in cmd:
+            return result(0)
+        if "youtube:player_client=tv_simply" in cmd:
+            (tmp_path / "source.info.json").write_text("{}", encoding="utf-8")
+            (tmp_path / "source.m4a").write_bytes(b"")
+            return result(0)
+        return result(1, stderr="ERROR: Sign in to confirm you're not a bot.")
+
+    monkeypatch.setattr(youtube, "_run", fake_run)
+    dl = youtube.download("https://youtu.be/abcdefghijk", tmp_path, audio_only=True)
+    assert dl.media.name == "source.m4a"
+    clients = [c[c.index("--extractor-args") + 1] for c in calls if "--extractor-args" in c]
+    assert clients == ["youtube:player_client=android_vr", "youtube:player_client=tv_simply"]
+    assert all(c[-1] == "https://youtu.be/abcdefghijk" for c in calls)
+
+
+def test_no_client_retries_with_a_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("KARAOKE_YOUTUBE_BROWSER", "firefox")
+    calls = []
+    monkeypatch.setattr(youtube, "_run", lambda cmd: calls.append(cmd) or result(
+        1, stderr="ERROR: Sign in to confirm you're not a bot."))
+    with pytest.raises(youtube.AuthenticationRequired):
+        youtube.download("https://youtu.be/abcdefghijk", tmp_path, audio_only=True)
+    assert len(calls) == 1

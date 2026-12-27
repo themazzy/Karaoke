@@ -54,6 +54,7 @@ cp -r "$REPO/generator/src" "$REPO/generator/pyproject.toml" "$REPO/generator/uv
 find "$STAGE/generator" -name __pycache__ -prune -exec rm -rf {} +
 cp "$REPO/LICENSE" "$STAGE/LICENSE.txt"
 cp "$HERE/install.cfg" "$HERE/setup.cmd" "$STAGE/"
+printf '\n[app]\nversion="%s"\n' "$VERSION" >> "$STAGE/install.cfg"
 sed -i 's/$/\r/' "$STAGE/setup.cmd" "$STAGE/install.cfg"
 
 unzip -q -o -j -d "$STAGE/tools" "$CACHE/uv.zip" uv.exe

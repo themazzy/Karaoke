@@ -708,7 +708,12 @@ def _write_song(opt, p, song_dir: Path, src: Path, yt, tags, duration_s: float, 
 
 def _light_needs_usdb(opt: ImportOptions, artist: str, title: str,
                       untimed: bool = False) -> str:
-    switch = "or set Settings > Importing > Import processing to CPU or GPU to generate a chart."
+    if _installed("audio_separator"):
+        switch = ("or set Settings > Importing > Import processing to CPU or GPU to generate "
+                  "a chart.")
+    else:  # the low-spec install has no AI packages, so CPU or GPU cannot help
+        switch = ("or put a timed .lrc lyrics file next to an audio file of the song and "
+                  "import that file.")
     lyrics = ("only untimed lyrics were found" if untimed
               else "no timed lyrics were found on LRCLIB or YouTube")
     need = (f"Low-spec mode needs a USDB chart or timed lyrics, and for {artist} - {title} "
@@ -858,11 +863,13 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
         if lines:
             return LyricsChoice(lines, "tags")
     # d) LRCLIB
+    plain = None
     artist = opt.artist or tags.get("artist")
     title = opt.title or tags.get("title")
     if not opt.offline and artist and title and opt.lyrics_source in ("auto", "lrclib"):
         try:
-            hit = lrclib.find(title, artist, tags.get("album"), duration_s)
+            hit = lrclib.find(title, artist, tags.get("album"), duration_s,
+                              want_synced=opt.light)
         except Exception as e:  # network trouble must not stop the import
             p.warn(f"LRCLIB lookup failed: {e}")
             hit = None
@@ -874,7 +881,10 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
             if hit.plain:
                 lines = parse_plain(hit.plain)
                 if lines:
-                    return LyricsChoice(lines, f"lrclib:{hit.id}:plain")
+                    plain = LyricsChoice(lines, f"lrclib:{hit.id}:plain")
+                    if not opt.light:
+                        return plain
+                    # Low-spec cannot time plain lyrics: YouTube subtitles may be timed.
     # e) YouTube creator subtitles, then auto captions
     if yt and yt.subtitles and opt.lyrics_source in ("auto", "youtube"):
         # With an explicit --lang, captions in another language would be aligned
@@ -887,7 +897,7 @@ def find_lyrics(opt: ImportOptions, src: Path, tags: dict, yt, duration_s: float
             if lines:
                 kind = "manual" if lang in yt.manual_subtitle_langs else "auto"
                 return LyricsChoice(lines, f"youtube-subs:{lang}:{kind}", language=lang)
-    return None
+    return plain
 
 
 def _save_alignment(path: Path, timed: list[TimedLine], key: str, method: str) -> None:

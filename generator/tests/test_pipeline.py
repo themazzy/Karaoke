@@ -747,7 +747,7 @@ def test_light_search_import_finds_lyrics_on_lrclib(tmp_path, monkeypatch, capsy
 
     asked = []
 
-    def fake_find(track, artist, album=None, duration_s=None):
+    def fake_find(track, artist, album=None, duration_s=None, want_synced=False):
         asked.append((artist, track))
         return lrclib.LrclibResult(5, track, artist, None, 8, None,
                                    "[00:00.50]Jedna\n[00:02.00]Dvě\n", False)

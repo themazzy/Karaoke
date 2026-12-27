@@ -120,3 +120,27 @@ def test_ultrastar_export_preserves_duet_parts(tmp_path):
 def test_ultrastar_rejects_invalid_timing(bpm, gap):
     with pytest.raises(ValueError, match="BPM"):
         ultrastar.parse(f"#BPM:{bpm}\n#GAP:{gap}\n: 0 4 0 hello\nE\n")
+
+
+def test_lrclib_low_spec_keeps_looking_for_synced_lyrics(monkeypatch):
+    plain = {"id": 1, "trackName": "Pohoda", "artistName": "Kabát", "duration": 200,
+             "plainLyrics": "x", "syncedLyrics": None}
+    synced = {"id": 2, "trackName": "Pohoda", "artistName": "Kabat", "duration": 214,
+              "plainLyrics": "x", "syncedLyrics": "[00:01.00]x"}
+    other = {"id": 3, "trackName": "Pohoda", "artistName": "Někdo jiný", "duration": 214,
+             "plainLyrics": "x", "syncedLyrics": "[00:01.00]x"}
+    queries = []
+
+    def fake(path, params, **k):
+        if path == "/api/get":
+            return plain
+        queries.append(params.get("q") or params.get("track_name"))
+        if params.get("q") == "pohoda":
+            return [other, synced]
+        return [plain]
+
+    monkeypatch.setattr(lrclib, "_request", fake)
+    assert lrclib.find("Pohoda", "Kabát", duration_s=200).id == 1  # plain is fine normally
+    hit = lrclib.find("Pohoda", "Kabát", duration_s=200, want_synced=True)
+    assert hit.id == 2  # synced, 14 s longer, artist without diacritics
+    assert "kabat pohoda" in queries
